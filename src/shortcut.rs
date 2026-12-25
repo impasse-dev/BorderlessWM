@@ -136,6 +136,7 @@ pub fn used(settings: &Settings, keys: Keys, own: Option<Owner>) -> Option<Strin
     let series = all.find(|series| settings.held(*series) == Some(held) && series.has(keys.key));
     let fixed = match series {
         Some(Series::Layout) => "Changing the layout",
+        Some(Series::Switch) => "Switching windows",
         Some(Series::Stretch) if settings.snapping => "Stretching windows",
         Some(Series::Swap) if settings.snapping => "Swapping windows",
         // X
@@ -152,25 +153,27 @@ pub fn series_problem(settings: &Settings, series: Series, held: Held) -> Option
     if let Some(problem) = series.problem(held) {
         return Some(problem.into());
     }
-    let other = match series {
-        Series::Swap => (Series::Stretch, "This one is for stretching windows."),
-        Series::Stretch => (Series::Swap, "This one is for swapping windows."),
-        Series::Layout => {
-            // a single number can be in use, and would go before this
-            let mut actions = Action::ALL.into_iter();
-            let is = |keys: Keys| series.has(keys.key) && keys.held() == held;
-            if let Some(action) = actions.find(|action| settings.keys(*action).is_some_and(is)) {
-                return Some(format!("{} uses one of these.", action.title()));
-            }
-            let apps = settings.openers().filter_map(|(_, profile)| profile.keys);
-            let setups = settings.setups.iter().filter_map(|setup| setup.keys);
-            return apps
-                .chain(setups)
-                .find(|keys| is(*keys))
-                .and_then(|keys| opens(settings, keys, None));
+    if series == Series::Layout {
+        // a single number can be in use, and would go before this
+        let mut actions = Action::ALL.into_iter();
+        let is = |keys: Keys| series.has(keys.key) && keys.held() == held;
+        if let Some(action) = actions.find(|action| settings.keys(*action).is_some_and(is)) {
+            return Some(format!("{} uses one of these.", action.title()));
         }
+        let apps = settings.openers().filter_map(|(_, profile)| profile.keys);
+        let setups = settings.setups.iter().filter_map(|setup| setup.keys);
+        return apps
+            .chain(setups)
+            .find(|keys| is(*keys))
+            .and_then(|keys| opens(settings, keys, None));
+    }
+    let mut others = Series::ARROWS.into_iter().filter(|other| *other != series);
+    let does = match others.find(|other| settings.held(*other) == Some(held))? {
+        Series::Swap => "swapping",
+        Series::Stretch => "stretching",
+        Series::Switch | Series::Layout => "switching between",
     };
-    (settings.held(other.0) == Some(held)).then(|| other.1.into())
+    Some(format!("This one is for {does} windows."))
 }
 
 /// The other app or setup that these keys open.
@@ -373,6 +376,10 @@ mod tests {
         assert!(problem(Series::Swap, "Win+Ctrl+Alt").contains("stretching"));
         assert!(problem(Series::Stretch, "Win+Alt").contains("swapping"));
         assert!(problem(Series::Stretch, "Win").contains("moving"));
+        assert!(problem(Series::Swap, "Win+Ctrl+Shift").contains("switching"));
+        assert!(problem(Series::Switch, "Win+Alt").contains("swapping"));
+        assert!(problem(Series::Switch, "Win").contains("moving"));
+        assert_eq!(problem(Series::Switch, "Win+Ctrl"), "");
         assert_eq!(problem(Series::Swap, "Win+Alt"), "");
         assert_eq!(problem(Series::Stretch, "Win+Ctrl"), "");
         // the arrow keys and the numbers do not get in each other's way

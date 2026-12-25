@@ -338,15 +338,15 @@ impl App {
                 _ => None,
             })
             .collect();
-        for (at, window) in &mine {
+        for &(at, window) in &mine {
             if window.is_minimized() {
-                window.show_again();
+                self.run(window, move || window.show_again());
             }
-            if self.met.contains(window) {
-                self.put_in_slot(*window, *at);
+            if self.met.contains(&window) {
+                self.put_in_slot(window, at);
             } else {
                 // it was minimised since before this app started, so it gets its profile first
-                self.meet(*window, true);
+                self.meet(window, true);
             }
         }
         self.setup_sizes.clear();
@@ -356,8 +356,8 @@ impl App {
             return;
         };
         first.activate();
-        for (_, window) in mine.iter().skip(1).rev() {
-            window.show_behind(first);
+        for &(_, window) in mine.iter().skip(1).rev() {
+            self.run(window, move || window.show_behind(first));
         }
         if let Some(starting) = &mut self.starting {
             starting.front = Some(first);
@@ -498,13 +498,13 @@ impl App {
         let first_is_there = starting.now[..at].iter().any(has_front);
         if !starting.is_untouched() {
             if let Some(active) = Window::active() {
-                window.show_behind(active);
+                self.run(window, move || window.show_behind(active));
             }
         } else if let Some(front) = starting.front.filter(|_| first_is_there) {
             if Window::active() != Some(front) {
                 front.activate();
             }
-            window.show_behind(front);
+            self.run(window, move || window.show_behind(front));
         } else {
             starting.front = Some(window);
             window.activate();

@@ -8,8 +8,8 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
-    COLORREF, CloseHandle, HANDLE, HWND, LPARAM, MAX_PATH, POINT, RECT, SetLastError, WIN32_ERROR,
-    WPARAM,
+    COLORREF, CloseHandle, ERROR_TIMEOUT, GetLastError, HANDLE, HWND, LPARAM, MAX_PATH, POINT,
+    RECT, SetLastError, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_CLOAKED, DWMWA_COLOR_DEFAULT,
@@ -580,6 +580,11 @@ impl Window {
         Some(app)
     }
 
+    /// The thread of its app that does what this window is asked for.
+    pub fn thread(self) -> u32 {
+        unsafe { GetWindowThreadProcessId(self.hwnd(), None) }
+    }
+
     pub fn process(self) -> u32 {
         let mut process = 0;
         unsafe { GetWindowThreadProcessId(self.hwnd(), Some(&mut process)) };
@@ -676,6 +681,11 @@ impl Window {
     fn trim(self) -> [i32; 4] {
         let trim = unsafe { GetPropW(self.hwnd(), TRIM) }.0 as usize;
         [0, 16, 32, 48].map(|at| (trim >> at & 0xFFFF) as i32)
+    }
+
+    /// If something else is cut off now.
+    pub fn has_other_trim(self, trim: [i32; 4]) -> bool {
+        trim != self.trim()
     }
 
     /// Cuts off the sides of a window without a border. What is left keeps its place, so the
@@ -791,10 +801,9 @@ impl Window {
         let place = self.place();
         let mut above = self.above();
         while let Some(window) = above {
-            // what is behind a layered window can show through it
             if window.is_visible()
                 && !window.is_minimized()
-                && window.ex_style() & WS_EX_LAYERED.0 == 0
+                && window.hides_others()
                 && window.is_here()
                 && window.place().covers(place)
             {
@@ -803,6 +812,11 @@ impl Window {
             above = window.above();
         }
         Sight::Behind
+    }
+
+    /// If what is behind it cannot show through.
+    pub fn hides_others(self) -> bool {
+        self.ex_style() & WS_EX_LAYERED.0 == 0
     }
 
     /// The next one up in the order of windows.
@@ -831,21 +845,30 @@ impl Window {
         self.ex_style() & WS_EX_TOPMOST.0 != 0
     }
 
-    /// The smallest width and height that the app allows, of what one sees.
-    pub fn least(self) -> (i32, i32) {
+    /// The smallest width and height that the app allows, of what one sees. None if it does not answer in
+    /// this time. Without one, this waits for as long as it takes.
+    pub fn least(self, most: Option<Duration>) -> Option<(i32, i32)> {
         let mut info = MINMAXINFO::default();
         let to = LPARAM(&raw mut info as isize);
         let window = self.hwnd();
+        let (flags, most) = match most {
+            Some(most) => (SMTO_ABORTIFHUNG, most.as_millis() as u32),
+            None => (SMTO_NORMAL, i32::MAX as u32),
+        };
         // SAFETY: Windows copies this between the processes, as it does for all of its own messages
         unsafe {
-            let flags = SMTO_ABORTIFHUNG;
-            SendMessageTimeoutW(window, WM_GETMINMAXINFO, WPARAM(0), to, flags, 100, None);
+            SetLastError(WIN32_ERROR(0));
+            let done =
+                SendMessageTimeoutW(window, WM_GETMINMAXINFO, WPARAM(0), to, flags, most, None);
+            if done.0 == 0 && GetLastError() == ERROR_TIMEOUT {
+                return None;
+            }
         }
         let (outside, inside) = (self.outside(), self.place());
-        (
+        Some((
             info.ptMinTrackSize.x - outside.width() + inside.width(),
             info.ptMinTrackSize.y - outside.height() + inside.height(),
-        )
+        ))
     }
 
     /// The scaling of the window. Its app can have another smallest size with another one.
@@ -865,33 +888,39 @@ impl Window {
         self.is_borderless() || self.has(MENU) || self.has(ON_TOP)
     }
 
+    /// Where Windows has to put the window, so that what one sees of it fills this place.
+    pub fn outer(self, place: Rect) -> (Rect, SET_WINDOW_POS_FLAGS) {
+        let (outside, inside) = (self.outside(), self.place());
+        let outer = Rect::new(
+            place.left + outside.left - inside.left,
+            place.top + outside.top - inside.top,
+            place.right + outside.right - inside.right,
+            place.bottom + outside.bottom - inside.bottom,
+        );
+        let mut flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        if (outer.width(), outer.height()) == (outside.width(), outside.height()) {
+            // the app does not have to draw anything again
+            flags |= SWP_NOSIZE;
+        }
+        (outer, flags)
+    }
+
     /// Moves the window so that what one sees of it fills this place.
     pub fn move_to(self, place: Rect) -> bool {
         let window = self.hwnd();
-        unsafe {
-            if IsHungAppWindow(window).as_bool() {
-                return false;
-            }
-            if IsZoomed(window).as_bool() {
-                self.leave_maximized();
-            }
-            let (outside, inside) = (self.outside(), self.place());
-            let left = place.left + outside.left - inside.left;
-            let top = place.top + outside.top - inside.top;
-            let right = place.right + outside.right - inside.right;
-            let bottom = place.bottom + outside.bottom - inside.bottom;
-            let mut flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-            if (right - left, bottom - top) == (outside.width(), outside.height()) {
-                // the app does not have to draw anything again
-                flags |= SWP_NOSIZE;
-            }
-            let (width, height) = (right - left, bottom - top);
-            let done = SetWindowPos(window, None, left, top, width, height, flags).is_ok();
-            if !flags.contains(SWP_NOSIZE) {
-                self.cut();
-            }
-            done
+        if unsafe { IsHungAppWindow(window) }.as_bool() {
+            return false;
         }
+        if self.is_maximized() {
+            self.leave_maximized();
+        }
+        let (to, flags) = self.outer(place);
+        let (width, height) = (to.width(), to.height());
+        let done = unsafe { SetWindowPos(window, None, to.left, to.top, width, height, flags) };
+        if !flags.contains(SWP_NOSIZE) {
+            self.cut();
+        }
+        done.is_ok()
     }
 
     /// Windows shows this only after the frame is said to have changed.
@@ -927,6 +956,10 @@ impl Window {
                 DWMWCP_DEFAULT.0
             });
         }
+    }
+
+    pub fn is_see_through(self) -> bool {
+        self.has(SEE_THROUGH)
     }
 
     /// Lets what is behind it show through, for a drag. How it was is kept with the window, so
@@ -1076,6 +1109,23 @@ impl Window {
         true
     }
 
+    /// The place that it keeps without its border, as remove_border gives it. This does not wait for its app.
+    pub fn place_without_border(self) -> Option<Rect> {
+        if self.is_minimized() {
+            return None;
+        }
+        if self.is_maximized() {
+            return Some(self.screen()?.area);
+        }
+        let (outside, [left, top, right, bottom]) = (self.outside(), self.room());
+        Some(Rect::new(
+            outside.left + left,
+            outside.top + top,
+            outside.right - right,
+            outside.bottom - bottom,
+        ))
+    }
+
     /// Gives the place that it keeps. A maximized window still takes the whole screen. Fails for
     /// an app that runs as administrator, unless this one does too. One that keeps its frame is only marked.
     /// For any other, Windows shows it after show_borderless.
@@ -1202,6 +1252,11 @@ impl Window {
             self.set_black_outline(true);
         }
         done
+    }
+
+    /// If check_own_frame has something to do. This does not wait for its app.
+    pub fn needs_frame(self) -> bool {
+        self.own_frame() && !self.is_maximized()
     }
 
     /// An app can leave that room later. Gives if it did.
@@ -1455,6 +1510,15 @@ impl Window {
         })
     }
 
+    /// If set_menu has something to do.
+    pub fn has_other_menu(self, on: bool) -> bool {
+        if on {
+            self.has(MENU)
+        } else {
+            !unsafe { GetMenu(self.hwnd()) }.is_invalid()
+        }
+    }
+
     /// Takes the menu bar off, or puts it back. Does nothing if that was done already.
     pub fn set_menu(self, on: bool) {
         let window = self.hwnd();
@@ -1509,10 +1573,15 @@ impl Window {
         }
     }
 
-    pub fn bring_back(self) {
+    /// Shows it again if it is minimised. Waits for its app.
+    pub fn unminimise(self) {
         if self.is_minimized() {
             let _ = unsafe { ShowWindow(self.hwnd(), SW_RESTORE) };
         }
+    }
+
+    pub fn bring_back(self) {
+        self.unminimise();
         self.activate();
     }
 

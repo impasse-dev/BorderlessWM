@@ -577,7 +577,7 @@ pub fn at(zones: &[Rect], x: i32, y: i32, overlap: Overlap) -> Vec<usize> {
 }
 
 /// Lower is better, None is not in this direction. Zones off to the side count as farther away.
-fn cost(direction: Direction, from: (f64, f64), to: (f64, f64)) -> Option<f64> {
+pub fn cost(direction: Direction, from: (f64, f64), to: (f64, f64)) -> Option<f64> {
     let (x, y) = (to.0 - from.0, to.1 - from.1);
     let (ahead, aside) = match direction {
         Direction::Left => (-x, y),

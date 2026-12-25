@@ -604,6 +604,7 @@ impl View {
             }
             self.series(ui, settings, Series::Swap);
             self.series(ui, settings, Series::Stretch);
+            self.series(ui, settings, Series::Switch);
         });
         part(ui, "Global");
         card(ui, |ui| {
@@ -665,6 +666,7 @@ impl View {
         rule(ui);
         let about = match series {
             Series::Layout => "Of the monitor with the mouse",
+            Series::Switch => "The one in the direction of the arrow. Nothing moves",
             _ if !settings.snapping => "Only works while snapping is on",
             Series::Swap => "It trades places with the window in that zone",
             Series::Stretch => "The window grows in the direction of the arrow",

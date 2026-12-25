@@ -610,8 +610,11 @@ impl Settings {
         if settings.size == settings.drag {
             settings.size = None;
         }
-        if settings.held(Series::Stretch) == settings.held(Series::Swap) {
-            settings.series[Series::Stretch as usize] = None;
+        for (index, series) in Series::ARROWS.into_iter().enumerate() {
+            let mut before = Series::ARROWS[..index].iter();
+            if before.any(|other| settings.held(*other) == settings.held(series)) {
+                settings.series[series as usize] = None;
+            }
         }
         (settings, bad)
     }
@@ -1264,7 +1267,7 @@ mod tests {
             ..Profile::new("c.exe")
         });
         settings.set_keys(Action::Fill, Keys::parse("Win+B"));
-        settings.series = ["Ctrl+Shift", "Win+Shift", "Alt"].map(Held::parse);
+        settings.series = ["Ctrl+Shift", "Win+Shift", "Alt", "Ctrl+Alt"].map(Held::parse);
         assert_eq!(settings.keys(Action::Border), None);
         settings.layouts[7] = Layout::parse("columns 25 50 25");
         settings.layouts[6] = None;
@@ -1490,37 +1493,55 @@ mod tests {
         let same = |text: &str, held: &str, bad: usize| {
             assert_eq!(read(text), (held.to_owned(), bad), "{text}");
         };
-        let usual = "Win+Alt Win+Ctrl+Alt Win+Ctrl";
+        let usual = "Win+Alt Win+Ctrl+Alt Win+Ctrl Win+Ctrl+Shift";
         // a file from before they were there
         same("snapping = on", usual, 0);
-        same("swap windows = off", "off Win+Ctrl+Alt Win+Ctrl", 0);
+        same(
+            "swap windows = off",
+            "off Win+Ctrl+Alt Win+Ctrl Win+Ctrl+Shift",
+            0,
+        );
         same(
             "swap windows = shift + win",
-            "Win+Shift Win+Ctrl+Alt Win+Ctrl",
+            "Win+Shift Win+Ctrl+Alt Win+Ctrl Win+Ctrl+Shift",
             0,
         );
         same(
             "change layout = Win+Ctrl+Alt",
-            "Win+Alt Win+Ctrl+Alt Win+Ctrl+Alt",
+            "Win+Alt Win+Ctrl+Alt Win+Ctrl+Alt Win+Ctrl+Shift",
             0,
         );
-        same("change layout = Win", "Win+Alt Win+Ctrl+Alt Win", 0);
+        same(
+            "change layout = Win",
+            "Win+Alt Win+Ctrl+Alt Win Win+Ctrl+Shift",
+            0,
+        );
         // one arrow key cannot do two things
         same(
             "swap windows = Win+Ctrl+Alt",
-            "Win+Ctrl+Alt off Win+Ctrl",
+            "Win+Ctrl+Alt off Win+Ctrl Win+Ctrl+Shift",
             0,
         );
         let other = "swap windows = Win+Ctrl+Alt\nstretch windows = Win+Alt";
-        same(other, "Win+Ctrl+Alt Win+Alt Win+Ctrl", 0);
-        for name in ["swap windows", "stretch windows", "change layout"] {
+        same(other, "Win+Ctrl+Alt Win+Alt Win+Ctrl Win+Ctrl+Shift", 0);
+        // from before there were keys to switch windows, so the user keeps what these did
+        let old = "stretch windows = Win+Ctrl+Shift";
+        same(old, "Win+Alt Win+Ctrl+Shift Win+Ctrl off", 0);
+        let all = "swap windows = off\nstretch windows = off\nswitch windows = off";
+        same(all, "off off Win+Ctrl off", 0);
+        for name in [
+            "swap windows",
+            "stretch windows",
+            "change layout",
+            "switch windows",
+        ] {
             for bad in ["Shift", "", "Win+A"] {
                 same(&format!("{name} = {bad}"), usual, 1);
             }
         }
         same("stretch windows = Win", usual, 1);
         let off = Settings {
-            series: [None; 3],
+            series: [None; 4],
             ..Settings::default()
         };
         assert_eq!(off.layout_keys(3), None);
