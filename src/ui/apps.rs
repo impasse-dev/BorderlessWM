@@ -49,6 +49,8 @@ pub struct Own {
     pub works: bool,
     /// if the layouts are below the zones
     pub layouts: bool,
+    /// if there is nothing to put in a zone, so a click on one does nothing
+    pub still: bool,
     /// clicked: another layout, and the zone whose bookmark changes
     pub layout: Option<usize>,
     pub mark: Option<usize>,
@@ -436,6 +438,11 @@ pub fn side_panel(ui: &mut Ui, rect: Rect, below: f32, id: &str, add: impl FnOnc
 pub fn head(ui: &mut Ui, icon: Option<&TextureHandle>, name: &str, about: &str) {
     let (place, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
     paint_app(ui, place, icon);
+    head_text(ui, name, about);
+}
+
+/// Next to the icon.
+fn head_text(ui: &mut Ui, name: &str, about: &str) {
     ui.add_space(4.0);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
@@ -633,11 +640,10 @@ impl View {
         zone.map_or(Place::Free, Place::Zone)
     }
 
-    /// The window in the panel, which is the first of the list until one is chosen.
+    /// The window in the panel. There is none until the user picks one, or after it closed.
     fn selected(&self) -> Option<usize> {
         let same = |listed: &Listed| Some(listed.window) == self.selected;
-        let index = self.windows.iter().position(same);
-        index.or((!self.windows.is_empty()).then_some(0))
+        self.windows.iter().position(same)
     }
 
     fn select(&mut self, index: usize) {
@@ -658,13 +664,17 @@ impl View {
             });
             self.all_borderless(ui, &about);
         });
-        if self.selected().is_none() {
+        if self.windows.is_empty() {
             ui.scope_builder(UiBuilder::new().max_rect(panel), |ui| {
                 empty(ui, "No windows", "Open an app, and it shows up here.");
             });
             return;
         }
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| self.window_list(ui));
+        if self.selected().is_none() {
+            side_panel(ui, panel, 0.0, "layout", |ui| self.layout_panel(ui));
+            return;
+        }
         side_panel(ui, panel, FOOT, "window", |ui| self.panel(ui));
         let foot = panel.with_min_y(panel.bottom() - 16.0 - FOOT);
         let foot = foot.shrink2(vec2(20.0, 0.0));
@@ -770,14 +780,66 @@ impl View {
         picked
     }
 
+    /// What is there until a window is picked: the layout, which can be changed without one.
+    fn layout_panel(&mut self, ui: &mut Ui) {
+        let Some(on) = self.monitors.get(self.monitor) else {
+            return;
+        };
+        let name = self.settings.layout_name(self.settings.number(&on.name));
+        let mut monitor = self.monitor;
+        ui.horizontal(|ui| {
+            let (place, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+            paint_icon(ui, place, icons::ZONES, 26.0, DIM);
+            head_text(ui, &name, "Layout in use");
+        });
+        self.monitor_choice(ui, &mut monitor);
+        let mut own = Own {
+            layouts: true,
+            still: true,
+            ..Own::default()
+        };
+        ui.add_space(6.0);
+        self.zone_box(ui, 200.0, None, &mut own);
+        ui.add_space(12.0);
+        ui.vertical_centered(|ui| {
+            let about = "Pick a window in the list to move it to a zone or change its options.";
+            ui.label(RichText::new(about).color(DIM));
+        });
+        if let Some(number) = own.layout {
+            self.choose_layout(number);
+        }
+        self.monitor = monitor;
+    }
+
+    /// Only there if there are several.
+    fn monitor_choice(&self, ui: &mut Ui, monitor: &mut usize) {
+        if self.monitors.len() < 2 {
+            return;
+        }
+        let name = |index: usize| format!("Monitor {}", index + 1);
+        ComboBox::from_id_salt("monitor")
+            .selected_text(name(*monitor))
+            .show_ui(ui, |ui| {
+                for index in 0..self.monitors.len() {
+                    ui.selectable_value(monitor, index, name(index));
+                }
+            });
+    }
+
+    /// For the monitor in the panel.
+    fn choose_layout(&mut self, number: usize) {
+        if let Some(monitor) = self.monitors.get(self.monitor) {
+            self.settings.choose(&monitor.name, number);
+            self.save();
+            self.list_soon();
+        }
+    }
+
     /// Everything about the selected window.
     fn panel(&mut self, ui: &mut Ui) {
         let Some(index) = self.selected() else {
             return;
         };
-        if self.selected != Some(self.windows[index].window) {
-            self.select(index);
-        }
         let mut change = None;
         let mut monitor = self.monitor;
         let icon = self.icons.get(ui, &self.windows[index].path);
@@ -785,16 +847,7 @@ impl View {
         ui.horizontal(|ui| head(ui, icon.as_ref(), &listed.title, &listed.app));
         // the rest has nothing to do with an excluded app
         let works = !listed.excluded;
-        if self.monitors.len() > 1 {
-            let name = |index: usize| format!("Monitor {}", index + 1);
-            ComboBox::from_id_salt("monitor")
-                .selected_text(name(monitor))
-                .show_ui(ui, |ui| {
-                    for index in 0..self.monitors.len() {
-                        ui.selectable_value(&mut monitor, index, name(index));
-                    }
-                });
-        }
+        self.monitor_choice(ui, &mut monitor);
         let on_it = listed.window.monitor().map(|monitor| monitor.name);
         let here = self.monitors.get(self.monitor).map(|m| m.name.clone()) == on_it;
         let now = match listed.place {
@@ -1072,12 +1125,7 @@ impl View {
                 listed.place = Place::Zone(zone);
                 send(MOVE_WINDOW, zone << 8 | self.monitor);
             }
-            Change::Layout(number) => {
-                if let Some(monitor) = self.monitors.get(self.monitor) {
-                    self.settings.choose(&monitor.name, number);
-                    self.save();
-                }
-            }
+            Change::Layout(number) => self.choose_layout(number),
             Change::Exclude(on) => {
                 listed.excluded = on;
                 if on {
@@ -1126,8 +1174,15 @@ impl View {
             let corner = |x: i32, y: i32| rect.min + vec2(x as f32, y as f32) * scale;
             let zone =
                 Rect::from_two_pos(corner(zone.left, zone.top), corner(zone.right, zone.bottom));
-            let response = ui.interact(zone, Id::new(("pick", number)), Sense::click());
-            let response = response.on_hover_cursor(CursorIcon::PointingHand);
+            let sense = if own.still {
+                Sense::empty()
+            } else {
+                Sense::click()
+            };
+            let mut response = ui.interact(zone, Id::new(("pick", number)), sense);
+            if !own.still {
+                response = response.on_hover_cursor(CursorIcon::PointingHand);
+            }
             if response.clicked() {
                 if chosen == Some(number) {
                     own.mark = Some(number);
@@ -1135,7 +1190,7 @@ impl View {
                     clicked = Some(number);
                 }
             }
-            let line = if response.hovered() {
+            let line = if response.hovered() && !own.still {
                 Stroke::new(1.0, ACCENT)
             } else if is_canvas {
                 Stroke::new(1.0, CARD)
