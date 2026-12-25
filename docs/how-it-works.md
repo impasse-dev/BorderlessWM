@@ -1,0 +1,78 @@
+# How it works
+
+BorderlessWM only uses public Windows functions, from its own processes. It puts no code in other apps.
+
+## Two processes
+
+- **The main process** has the icon next to the clock, the shortcuts and all changes to windows. It has an
+  invisible window, and everything that happens arrives there as a message.
+- **The app's window** is the same exe, started with `--window <page>`. It writes `settings.txt` and tells the
+  main process to read it again. Because it is separate, nothing in it can hold up the keyboard. It only keeps
+  its list of windows up to date while you can see it, and does so less often when another window is in front.
+
+Starting the exe again opens the window. Starting another copy or version takes the place of the one that runs:
+the old one quits and undoes its changes, and the new one goes on with the settings in its own folder.
+
+Other words on the command line: `--tray` starts without the window, and `--replace` takes the place of the
+one that runs.
+
+## What it uses
+
+| For | Windows functions |
+| --- | --- |
+| Borders | `SetWindowLongPtrW` takes the title bar and the frame out of the style of a window. The old style is kept on the window with `SetPropW`, so that a later start can put it back too |
+| Black title bars | `DwmSetWindowAttribute` |
+| Moving | `SetWindowPos`, from a thread for each window, so that a slow app does not hold up the others |
+| Shortcuts and dragging | `SetWindowsHookExW` with the low-level keyboard and mouse hooks. They run on their own thread and only post messages |
+| New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, for apps that put their border back: four times a second for a few seconds after something happens, else every two seconds, and once a second for apps that did it before |
+| Zones on the screen | Direct2D and DirectWrite, or GDI if that fails |
+| Sound of an app | The audio sessions of Windows |
+| Looking for a new version | WinHTTP |
+| Starting apps | `ShellExecuteW`. If this app runs as administrator, it asks the desktop to start them with `IShellDispatch2`, so that they do not get its rights |
+| Hiding the taskbar automatically | `SHAppBarMessage` |
+| Virtual desktops | The registry, which Windows keeps up to date |
+
+The keyboard hook sees every key, as any such hook does. It only acts on the shortcuts, and does not store
+or send anything. The mouse hook is only there while the keys of a mouse shortcut are held, or always if that
+shortcut has no keys. The only code for the network is the one for [updates](#updates).
+
+Everything is undone when the app quits: borders, title bar colours, the taskbar, sound, the mouse cursor, and
+the snapping of Windows at the edges of the screen. Only automatic hiding of the taskbar stays as you chose it,
+because that is a setting of Windows.
+
+## Updates
+
+1. A thread asks `api.github.com` for the latest release over HTTPS, which is never a draft or a test version. It has to
+   be newer than the app and have the zip under its usual name.
+2. The first list in the notes of the release is shown as plain text, on a screen in the app's window.
+3. The button for the release page opens an address that is made from the version number. No address from the answer is
+   used.
+
+The app downloads no program and changes none. Versions 0.26.0 to 0.29.0 did, and can still install a newer one, which
+then takes over the windows as they are.
+
+## The code
+
+| File | What is in it |
+| --- | --- |
+| `main.rs` | The start, the main window and its messages |
+| `app.rs` | What happens with keys, the mouse and windows |
+| `window.rs` | Other apps' windows: what they are, where they are, and their border |
+| `zones.rs`, `edit.rs` | Layouts, the choice of the next zone, and changes to zones. No Windows functions |
+| `settings.rs`, `store.rs`, `places.rs` | The files next to the app |
+| `keys.rs` | The keyboard and mouse hooks |
+| `shortcut.rs`, `launch.rs` | Shortcuts that open an app: what they start, what else uses the keys, and starting it |
+| `grab.rs` | Shortcuts with a mouse button, and what the other keys do during a drag |
+| `mover.rs`, `handles.rs` | Moving windows, and the edges between them that can be dragged |
+| `overlay.rs`, `painter.rs`, `panel.rs`, `theme.rs` | What shows over the screen while dragging |
+| `extras.rs` | The advanced options of a profile that change more than the window |
+| `tray.rs`, `flyout.rs`, `popup.rs` | The icon next to the clock and its panel |
+| `desktop.rs`, `snapbar.rs`, `startup.rs`, `admin.rs` | Virtual desktops, settings of Windows, "Start with Windows", administrator |
+| `update.rs`, `release.rs` | Looking for a new version, and reading the answer of GitHub |
+| `ui.rs`, `ui/` | The app's window, with [egui](https://github.com/emilk/egui) |
+
+## Old names
+
+The app was called Borderless Zones and then ImmersiveWM. Names that Windows knows it by still start with
+`BorderlessZones`, such as the class of its main window and its value for "Start with Windows". That way it can
+take the place of an older version, and undo what that one left.

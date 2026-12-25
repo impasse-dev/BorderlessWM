@@ -1,0 +1,7 @@
+/target
+
+# what the app writes next to its exe
+settings*.txt
+places.txt
+undo.txt
+log.txt

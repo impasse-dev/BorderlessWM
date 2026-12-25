@@ -1,0 +1,28 @@
+1 ICON "assets/icon.ico"
+2 ICON "assets/tray-white.ico"
+3 ICON "assets/tray-black.ico"
+
+// the version comes from Cargo.toml, see build.rs
+#define AS_TEXT(value) #value
+#define TEXT(value) AS_TEXT(value)
+
+1 VERSIONINFO
+FILEVERSION NUMBERS
+PRODUCTVERSION NUMBERS
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "BorderlessWM"
+            VALUE "ProductName", "BorderlessWM"
+            VALUE "FileVersion", TEXT(VERSION)
+            VALUE "ProductVersion", TEXT(VERSION)
+            VALUE "OriginalFilename", "BorderlessWM.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
