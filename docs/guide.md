@@ -92,9 +92,10 @@ somewhere else closes it. The arrow keys, Tab, Space and Enter work in it too.
 
 ![The Windows page](images/windows.png)
 
-This page lists what is open. Pick a window, then:
+This page lists what is open. No window is picked at first, and the small layouts below the zones change the layout
+of the monitor. Pick a window, then:
 
-- Click a zone to put the window there, or one of the small layouts to change the layout.
+- Click a zone to put the window there. The small layouts still change the layout.
 - **Borderless** takes the title bar and the frame off.
 - **Fullscreen** covers the whole monitor. Again to go back to how the window was.
 - **Always on top** keeps it over other windows.
