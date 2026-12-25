@@ -428,8 +428,6 @@ pub struct Settings {
     pub black_bars: bool,
     /// the window that is dragged lets the zones show through
     pub see_through: bool,
-    /// cuts off the frame that some apps draw after their border is gone
-    pub cut_frames: bool,
     pub colors: Colors,
     /// asks Windows for the rights of an administrator when it starts
     pub administrator: bool,
@@ -524,7 +522,6 @@ impl Default for Settings {
             square: true,
             black_bars: true,
             see_through: false,
-            cut_frames: true,
             colors: Colors::default(),
             administrator: false,
             across: false,
@@ -724,7 +721,8 @@ impl Settings {
                 "square corners" => self.square = on()?,
                 "black title bars" => self.black_bars = on()?,
                 "see through while dragging" => self.see_through = on()?,
-                "cut off own frames" => self.cut_frames = on()?,
+                // only in 0.32.1, and most apps did not let it work
+                "cut off own frames" => {}
                 "run as administrator" => self.administrator = on()?,
                 "colors" => {
                     self.colors.light = match value {
@@ -791,8 +789,6 @@ impl Settings {
              # only the ones that cannot be removed\n\
              black title bars = {}\n\
              see through while dragging = {}\n\
-             # what some apps draw where their border was\n\
-             cut off own frames = {}\n\
              run as administrator = {}\n\
              # light, dark or auto for the mode of Windows\n\
              colors = {}\n\
@@ -844,7 +840,6 @@ impl Settings {
             on(self.square),
             on(self.black_bars),
             on(self.see_through),
-            on(self.cut_frames),
             on(self.administrator),
             match self.colors.light {
                 None => "auto",
@@ -1211,7 +1206,6 @@ mod tests {
         settings.square = false;
         settings.black_bars = false;
         settings.see_through = true;
-        settings.cut_frames = false;
         settings.administrator = true;
         settings.colors.light = Some(false);
         settings.colors.chosen = Some(0x00AB01);

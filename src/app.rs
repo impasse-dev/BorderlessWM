@@ -227,8 +227,6 @@ pub struct App {
     zoned: HashMap<Window, Zoned>,
     /// by the name of the monitor
     adapted: HashMap<String, Adapted>,
-    /// Were trimmed until their app made them fullscreen.
-    uncut: HashSet<Window>,
     /// changed their own size or place, and when to look at them
     resized: HashMap<Window, Instant>,
     watch: Watch,
@@ -338,7 +336,6 @@ impl App {
             saved: store::saved(),
             zoned: HashMap::new(),
             adapted: HashMap::new(),
-            uncut: HashSet::new(),
             resized: HashMap::new(),
             watch: Watch::new(main),
             known: store::known(),
@@ -738,7 +735,10 @@ impl App {
             zoned.monitor != monitor.name || stay.contains(window) || separate && !window.is_here()
         });
         self.put_all(monitor, follow.into_iter().map(|window| window.0), true);
+        // others can be right where the new layout has a zone
+        self.find_zones();
         self.show_snapped();
+        self.adapt();
     }
 
     /// The resolution or the taskbar changed.
@@ -811,7 +811,7 @@ impl App {
             let is_going = self.is_going(*window);
             // such as a video over the whole screen, which goes back to its zone after
             let covers = |place: Rect| place.covers(monitor.full);
-            let is_full = covers(window.outside())
+            let is_full = covers(window.place())
                 && !self
                     .zoned
                     .get(window)
@@ -973,11 +973,10 @@ impl App {
 
     /// A window in a zone has another place or size.
     pub fn on_place(&mut self, window: Window) {
-        window.keep_cut();
         let Some(zoned) = self.zoned.get(&window) else {
             return;
         };
-        if !self.settings.dynamic || window.place().is_near(zoned.place, dynamic::NEAR) {
+        if !self.settings.dynamic || window.place() == zoned.place {
             self.resized.remove(&window);
             return;
         }
@@ -1009,8 +1008,6 @@ impl App {
 
     /// Looks at what an app did to its window in a zone. Gives how long that has to wait, if it does.
     fn follow_size(&mut self, window: Window) -> Option<Duration> {
-        // its own frame can come and go with it
-        self.trim(window);
         let zoned = self.zoned.get(&window)?;
         let mut monitors = window::monitors().into_iter();
         let monitor = monitors.find(|monitor| monitor.name == zoned.monitor)?;
@@ -1018,14 +1015,29 @@ impl App {
         let is_there = window.exists() && window.is_here() && !window.is_minimized();
         if !is_there
             || window.is_maximized()
-            || window.outside().covers(monitor.full)
+            || now.covers(monitor.full)
             || !self.is_dynamic(&monitor)
         {
             return None;
         }
         let zone = zones::around(&self.base_zones(&monitor), &zoned.zones)?;
         match dynamic::change(zoned.place, now) {
-            Change::None => return None,
+            Change::None => {
+                // It moved itself by a pixel or so. If it does that again and again it can stay there.
+                let same =
+                    (now.width(), now.height()) == (zoned.place.width(), zoned.place.height());
+                let place = zoned.place;
+                let changes = zoned.wants.changes;
+                let changes = changes.filter(|(_, last)| last.elapsed() < IN_A_ROW);
+                let count = changes.map_or(0, |changes| changes.0);
+                if same && now != place && count < SIZES {
+                    if let Some(zoned) = self.zoned.get_mut(&window) {
+                        zoned.wants.changes = Some((count + 1, Instant::now()));
+                    }
+                    self.put(window, place);
+                }
+                return None;
+            }
             Change::Moved => {
                 // it left its zone, so the others can have the room
                 self.adapt();
@@ -1636,7 +1648,6 @@ impl App {
         for window in self.met.clone() {
             self.look_at(window);
         }
-        self.trim_all();
         // nothing tells either when a window behind the others closes
         self.adapt_if_still();
     }
@@ -2459,48 +2470,10 @@ impl App {
     /// Takes the border off, and the sides that its profile says.
     fn strip(&mut self, window: Window) -> Option<Rect> {
         let place = self.remove_border(window)?;
-        self.trim(window);
+        if let Some(profile) = self.profile(window) {
+            window.set_trim(profile.trim);
+        }
         Some(place)
-    }
-
-    /// Cuts off what its profile says, or else the frame that the app itself draws where its border was.
-    fn trim(&mut self, window: Window) {
-        if !window.is_borderless() || window.is_minimized() || window.is_maximized() {
-            window.keep_cut();
-            return;
-        }
-        let asked = self.profile(window).map_or([0; 4], |profile| profile.trim);
-        let is_own = asked == [0; 4] && self.settings.cut_frames && !self.is_excluded(window);
-        let wanted = if is_own { window.own_frame() } else { asked };
-        if wanted == window.trim() {
-            window.keep_cut();
-            return;
-        }
-        let screen = window.screen();
-        let fills = screen.is_some_and(|screen| window.outside().covers(screen.full));
-        // The app makes its window fullscreen, and gives it the size from before after.
-        let keeps_place = if is_own && wanted == [0; 4] && fills {
-            self.uncut.insert(window);
-            false
-        } else {
-            !self.uncut.remove(&window)
-        };
-        log(&format!("{}: trim {wanted:?}", about(window)));
-        window.set_trim(wanted, keeps_place);
-    }
-
-    /// An app can draw its frame again, or get it later.
-    fn trim_all(&mut self) {
-        self.uncut.retain(|window| window.exists());
-        for window in self.met.clone() {
-            if window.is_borderless()
-                && !self.is_busy()
-                && !self.settling.iter().any(|s| s.window == window)
-                && !self.waiting.iter().any(|waiting| waiting.0 == window)
-            {
-                self.trim(window);
-            }
-        }
     }
 
     pub fn on_delay(&mut self) {
@@ -2529,13 +2502,12 @@ impl App {
         let profile = self.profile(window);
         let has = |extra| profile.is_some_and(|profile| profile.has(extra));
         let quiet = has(Extra::Mute);
-        let menu = !has(Extra::NoMenu);
-        window.set_menu(menu);
+        window.set_trim(profile.map_or([0; 4], |profile| profile.trim));
+        window.set_menu(!has(Extra::NoMenu));
         self.quiet.retain(|quiet| quiet.0 != window);
         if let Some(app) = window.app().filter(|_| quiet) {
             self.quiet.push((window, app));
         }
-        self.trim(window);
     }
 
     /// The advanced options that depend on which app is in front.
