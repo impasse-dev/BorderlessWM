@@ -1287,7 +1287,12 @@ impl App {
         let Some(place) = zones::around(&self.zones(monitor), &chosen) else {
             return;
         };
+        // Some apps have a smallest size that is larger than the zone, such as RuneLite. Then it goes
+        // where it ends up at once, else it is seen to jump there from the edge of the screen.
         let place = window.in_zone(place);
+        let least = window.least();
+        let (width, height) = (place.width().max(least.0), place.height().max(least.1));
+        let place = zones::fit(place, width, height, monitor.area);
         self.zoned.retain(|window, _| window.exists());
         let before = if self.is_snapped(window) {
             self.zoned.get(&window).and_then(|zoned| zoned.before)

@@ -797,7 +797,7 @@ impl Window {
         }
     }
 
-    fn set_style(self, style: u32, ex_style: u32) -> bool {
+    fn set_style(self, style: u32, ex_style: u32) {
         let window = self.hwnd();
         unsafe {
             SetLastError(WIN32_ERROR(0));
@@ -806,8 +806,10 @@ impl Window {
             let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE;
             let flags = flags | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
             let _ = SetWindowPos(window, None, 0, 0, 0, 0, flags);
+            // else a busy app leaves the old title bar in the picture of its window for a while
+            let flags = RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN;
+            let _ = RedrawWindow(Some(window), None, None, flags);
         }
-        self.style() & BORDER == style & BORDER
     }
 
     /// Only while it is in a zone. Without a border it has none anyway.
@@ -974,6 +976,7 @@ impl Window {
             self.unmark();
             return None;
         }
+        self.keep_borderless();
         self.round(DWMWCP_DONOTROUND.0);
         self.move_to(place);
         Some(place)
