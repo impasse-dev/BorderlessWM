@@ -553,8 +553,12 @@ impl View {
         });
         let setups: Vec<String> = setups.map(|setup| setup.name.clone()).collect();
         if !setups.is_empty() {
-            let has = if setups.len() == 1 { "has" } else { "have" };
-            let about = format!("{} {has} a place of its own for this app.", list(&setups));
+            let has = if setups.len() == 1 {
+                "has its own place"
+            } else {
+                "have their own places"
+            };
+            let about = format!("{} {has} for this app.", list(&setups));
             ui.label(RichText::new(about).color(DIM).size(12.0));
         }
         let [windows, front, fine] = &mut self.folds;

@@ -7,6 +7,7 @@
 - [Zones and layouts](#zones-and-layouts)
 - [The mouse](#the-mouse)
 - [Profiles](#profiles)
+- [Setups](#setups)
 - [Settings](#settings)
 - [Updates](#updates)
 - [Several monitors](#several-monitors)
@@ -61,7 +62,8 @@ another monitor, and while snapping is off.
 Win + M, Win + Q and the keys to switch windows also work in excluded apps. Closing is the same as a click on the close button, so an app can still
 ask to save your work.
 
-An app can also have a [shortcut that opens it](#a-shortcut-that-opens-an-app).
+An app can also have a [shortcut that opens it](#a-shortcut-that-opens-an-app), and a [setup](#setups) one that opens a few
+apps at once.
 
 [The mouse](#the-mouse) has what you can do with it.
 
@@ -75,6 +77,7 @@ mode of Windows, unless you choose one in Settings > Appearance > Colours.
 | Option | What it does |
 | --- | --- |
 | A layout | Changes to it, on the monitor where the menu is open |
+| A setup | Starts one of your first eight [setups](#setups), and closes the menu. Only there if you have saved one |
 | **Snap windows to zones** | Turns snapping on or off. Off gives Win + arrow keys back to Windows |
 | **All windows borderless** | Takes the border off every window, new ones too, or puts them back |
 | **See what is new in …** | Opens the screen for a new version, see [Updates](#updates). Only there if there is one |
@@ -203,7 +206,9 @@ Settings > Mouse always shows which keys these are.
 
 A profile is what happens when an app opens. The window can open **anywhere**, in a **zone**, at an **exact
 size**, **fullscreen**, or be **excluded**. It can also be borderless and always on top. **Add an app** makes a
-profile for an app that is not open. Excluded apps are at the bottom of the list.
+profile for an app that is not open.
+
+The list also has your [setups](#setups), which are at the top. Click **Excluded** at the bottom to see the excluded apps.
 
 - **Title contains**: only for windows with these words in the title. It is looked at again when the title
   changes, and it goes before a profile of the same app without a title.
@@ -237,6 +242,49 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 - An app that hides next to the clock when you close it is started again, which shows its window in most apps.
 - Older apps from the Microsoft Store have to be open while you set the shortcut, on the Windows page. If you want one
   for several of them, give each profile a title.
+
+## Setups
+
+![A setup on the Profiles page](images/setups.png)
+
+A setup is a few windows with their places, such as a game, a chat and a browser. One shortcut opens the apps that are
+closed and puts every window in its place.
+
+1. Put your windows where you want them.
+2. On the Profiles page, click **Save open windows**. Take out the windows that do not belong, and give it a name.
+3. Click **None** next to **Shortcut to start it**, and press the keys. One that is in use is refused.
+
+You can also start it with **Start** on its page, or from the [tray menu](#the-tray-menu).
+
+When you start it:
+
+- All closed apps start at the same time, and each goes to its place as soon as it opens. A slow one does not hold up the
+  others.
+- Open apps are only moved. They are not started again, and minimised ones come back.
+- The first window in the list becomes the active one, unless you have gone to another window by then. The arrow next to a
+  window moves it up in the list.
+- The layout changes to the one that you saved, with the sizes that the zones had.
+- Pressing the shortcut again puts everything back in place.
+
+For each setup you can change:
+
+- **The place of each window**: a zone, fullscreen, or the exact size that it had when you saved it.
+- **Add an open window**, or the cross next to a window to take it out.
+- **Other windows**: **Send behind** leaves them open behind the setup. **Minimise** also takes them off the screen,
+  except for excluded apps. None of them is closed.
+- **Save again** replaces the places with where the windows are now. Windows that are closed keep the place that they had.
+
+Good to know:
+
+- The setup only has the places and whether a window has a border. Everything else, such as always on top, still comes
+  from the profile of the app. An app needs no profile to be in a setup.
+- If a profile has another place for the app, the setup goes first when you start it. If you open the app by itself, its
+  profile counts.
+- It does not remember what was open inside an app, such as documents or tabs.
+- If an app has two windows in a setup, it is started once. The second window gets its place if the app opens it by itself.
+- An app that has no window after two minutes is named in a message, and the others stay as they are.
+- If a zone is gone because you changed the layout, that window is left where it is, and the page says so.
+- A window on another virtual desktop stays there, because Windows does not let one app move the windows of another.
 
 ## Settings
 
@@ -305,6 +353,7 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 - **Swap with the next zone**, **Stretch over more zones** and **Switch to the window beside it** always have the arrow
   keys, and **Change the layout** always has the numbers. You choose what to hold with them: click the shortcut, hold the keys, and press an arrow key or a
   number.
+- **Start a setup** lists the shortcuts of your [setups](#setups).
 - **All other shortcuts** lists the ones that are always the same.
 
 **Monitors and desktops** has the options for [several monitors](#several-monitors) and

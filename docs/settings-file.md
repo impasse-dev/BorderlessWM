@@ -6,7 +6,7 @@ notes, but notes of your own are gone after the next change in the app. A line t
 skipped, and named in `log.txt`. A setting that is not in the file has its default.
 
 Other files in the same folder: `places.txt` has the last zone of each app, for "Reopen apps in their last zone".
-`apps.txt` has where the files of apps with a shortcut are. `frames.txt` has what the app has learned about up to 1000
+`apps.txt` has where the files of apps with a shortcut or in a setup are. `frames.txt` has what the app has learned about up to 1000
 apps, one on each line: if one with a title bar of its own keeps its frame, and if one puts its border back when it opens.
 You can delete it, and the app then finds out again. `update.txt` has the newest version with what is new in
 it, and which versions were shown or skipped. `undo.txt` is there while something in Windows is changed, so that it can
@@ -121,3 +121,20 @@ These four only have the keys to hold, and `off` turns them off:
 | `off` | Keeps the profile, but does not use it |
 
 For example: `profile = Game.exe | borderless | zone 3 | hide taskbar`
+
+## Setups
+
+A [setup](guide.md#setups) takes a few lines, in this order:
+
+```
+setup = Evening | shortcut Win+Alt+1 | minimise others
+setup layout = display1 | 3 | columns 3
+setup window = Game.exe | on display1 | borderless | zone 2
+setup window = Chat.exe | on display1 | borderless | zone 1
+```
+
+- `setup` has the name. The shortcut is optional, and without `minimise others` the other windows go behind.
+- `setup layout` has a monitor, the number of its layout, and how that layout looked. If the edges between windows were
+  dragged, their sizes come after that. They no longer count when the layout has changed.
+- `setup window` has an app and its place: `zone 2`, or `zone 1 2` for more than one, `fullscreen`, or `at 100 100 1280 720`.
+  `borderless`, `title "Main"` and `starts "C:\Game\Launcher.exe"` mean the same as in a profile.

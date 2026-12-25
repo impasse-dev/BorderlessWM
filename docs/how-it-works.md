@@ -31,6 +31,7 @@ one that runs.
 | Zones on the screen | Direct2D and DirectWrite, or GDI if that fails |
 | Sound of an app | The audio sessions of Windows |
 | Looking for a new version | WinHTTP |
+| Starting a setup | `SetWinEventHook` tells when a window opens, so nothing is looked at in between. One timer ends the wait after two minutes |
 | Starting apps | `ShellExecuteW`. If this app runs as administrator, it asks the desktop to start them with `IShellDispatch2`, so that they do not get its rights |
 | Hiding the taskbar automatically | `SHAppBarMessage` |
 | Virtual desktops | The registry, which Windows keeps up to date |
@@ -68,6 +69,7 @@ then takes over the windows as they are.
 | `outline.rs` | Keeps outlines black when the focus changes, from a thread of its own |
 | `keys.rs` | The keyboard and mouse hooks |
 | `shortcut.rs`, `launch.rs` | Shortcuts that open an app: what they start, what else uses the keys, and starting it |
+| `setups.rs`, `app/setups.rs` | Setups: what they are, without Windows functions, and starting one |
 | `grab.rs` | Shortcuts with a mouse button, and what the other keys do during a drag |
 | `mover.rs`, `handles.rs` | Everything that waits for another app, such as moving its windows, and the edges between windows that can be dragged |
 | `overlay.rs`, `painter.rs`, `panel.rs`, `theme.rs` | What shows over the screen while dragging |

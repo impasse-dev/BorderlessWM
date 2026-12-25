@@ -23,6 +23,7 @@ opens.
 - **Apps open where you want them.** A profile gives an app its zone, its size or the full screen each time.
 - **A shortcut for each app.** It [opens the app](docs/guide.md#a-shortcut-that-opens-an-app), or brings it to the
   front if it is already open.
+- **Your apps at once.** A [setup](docs/guide.md#setups) opens a few apps with one shortcut, each in its zone.
 - **It leaves apps alone.** It only uses functions that Windows offers to every program, and puts no code in other
   apps. Quitting puts every border back.
 - **Small and private.** One file without an installer. It only goes online to look for a new version on GitHub, sends
