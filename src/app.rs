@@ -94,6 +94,8 @@ const TOO_OFTEN: Duration = Duration::from_secs(1);
 /// A window that covers a monitor goes back there this often in a row, and then its app has its way. A user who
 /// opens and closes a panel again and again should not get there.
 const HOLD_TRIES: u32 = 30;
+/// how far a maximized window can go past the edges of the monitor with its frame, at most
+const MOST_FRAME: i32 = 24;
 
 struct Zoned {
     monitor: String,
@@ -141,10 +143,21 @@ struct Before {
     back: bool,
 }
 
-/// A window that covers a whole monitor, and goes back there when its app changes its size.
+/// What a window fills that goes back there when its app changes its size.
+#[derive(Clone, PartialEq)]
+enum Fills {
+    /// the whole monitor with this name, with the taskbar
+    Screen(String),
+    /// the same without the taskbar, as it was maximized before its border went
+    Area(String),
+    /// all zones
+    Zones,
+    /// what Windows gave it on this monitor when it was maximized
+    Maximized(Monitor, Rect),
+}
+
 struct Held {
-    /// the name of the monitor
-    screen: String,
+    fills: Fills,
     /// where it stays, as some apps do not get as large as the monitor
     reached: Option<Rect>,
     /// how often it went back in a row, and when that was
@@ -1262,7 +1275,9 @@ impl App {
 
     fn show_snapped(&mut self) {
         keys::set_snapped(self.zoned.keys().copied().collect());
-        self.held.retain(|window, _| window.exists());
+        self.held.retain(|window, held| {
+            window.exists() && (held.fills != Fills::Zones || self.zoned.contains_key(window))
+        });
         let watched = self.zoned.keys().filter(|_| self.settings.dynamic);
         self.watch
             .set(watched.chain(self.held.keys()).copied().collect());
@@ -1862,6 +1877,9 @@ impl App {
                     self.put(window, place);
                 }
             }
+        }
+        for window in self.met.clone() {
+            self.look_if_filled(window);
         }
         for window in self.met.clone() {
             // such as a browser that shows the title bar of Windows from now on
@@ -2506,13 +2524,14 @@ impl App {
         let goes = self.settling.iter().find(|s| s.window == window);
         let place = goes.and_then(|s| s.place).unwrap_or(window.place());
         // one that is held can have another size for a moment, or not get as large as the monitor
-        place == monitor.full || self.held.contains_key(&window)
+        let is_screen = |held: &Held| matches!(held.fills, Fills::Screen(_));
+        place == monitor.full || self.held.get(&window).is_some_and(is_screen)
     }
 
     /// Puts the window over the whole monitor, and keeps it there.
     fn cover(&mut self, window: Window, screen: &Monitor) {
         let held = Held {
-            screen: screen.name.clone(),
+            fills: Fills::Screen(screen.name.clone()),
             reached: None,
             times: None,
         };
@@ -2523,49 +2542,153 @@ impl App {
 
     fn stop_holding(&mut self, window: Window) {
         if self.held.remove(&window).is_some() {
-            log(&format!("{}: no longer fullscreen", about(window)));
+            log(&format!("{}: no longer fills the screen", about(window)));
             self.show_snapped();
         }
     }
 
-    /// Puts a window that covers a monitor back there if its app changed its size, such as RuneLite when its
+    /// Whatever way a window got to fill the screen, it is held there from now on. Nothing tells of all of
+    /// these ways, so this looks.
+    fn look_if_filled(&mut self, window: Window) {
+        let is_known = self.held.contains_key(&window);
+        let is_settling = self.settling.iter().any(|s| s.window == window);
+        if is_known || is_settling || self.is_busy() || self.screens_change {
+            return;
+        }
+        let is_maximized = window.is_maximized();
+        let zoned = self.zoned.get(&window).map(|zoned| zoned.place);
+        if !is_maximized && zoned.is_none() && !window.was_maximized() {
+            return;
+        }
+        if window.is_minimized() || !window.is_app() || self.is_excluded(window) {
+            return;
+        }
+        let Some(screen) = window.screen() else {
+            return;
+        };
+        let place = window.place();
+        let fills = if is_maximized {
+            let outside = window.outside();
+            // an app can have a largest size, which is no reason to do anything
+            let fills = [screen.area, screen.full]
+                .iter()
+                .any(|area| outside.is_near(*area, MOST_FRAME));
+            fills.then_some(Fills::Maximized(screen, outside))
+        } else if let Some(zoned) = zoned {
+            let is_there = place == zoned && self.all_zones(window) == Some(place);
+            is_there.then_some(Fills::Zones)
+        } else {
+            (window.is_borderless() && place == screen.area).then_some(Fills::Area(screen.name))
+        };
+        let Some(fills) = fills else {
+            return;
+        };
+        log(&format!("{}: fills the screen", about(window)));
+        let held = Held {
+            fills,
+            reached: None,
+            times: None,
+        };
+        self.held.insert(window, held);
+        self.show_snapped();
+    }
+
+    /// The place of a window in a zone, had it all zones of its monitor.
+    fn all_zones(&self, window: Window) -> Option<Rect> {
+        let zoned = self.zoned.get(&window)?;
+        let mut monitors = window::monitors().into_iter();
+        let monitor = monitors.find(|monitor| monitor.name == zoned.monitor)?;
+        let zones = self.base_zones(&monitor);
+        let all: Vec<usize> = (0..zones.len()).collect();
+        zones::around(&zones, &all).map(|all| window.in_zone(all))
+    }
+
+    /// Where a window that is held has to be, and the monitor of that. None if that monitor is gone, which can
+    /// come back.
+    fn held_place(&self, window: Window) -> Option<(Rect, Monitor)> {
+        let named = |name: &String, monitors: Vec<Monitor>| {
+            let mut monitors = monitors.into_iter();
+            monitors.find(|monitor| monitor.name == *name)
+        };
+        match &self.held.get(&window)?.fills {
+            Fills::Screen(name) => {
+                let screen = named(name, window::screens())?;
+                Some((screen.full, screen))
+            }
+            Fills::Area(name) => {
+                let screen = named(name, window::screens())?;
+                Some((screen.area, screen))
+            }
+            Fills::Zones => {
+                let zoned = self.zoned.get(&window)?;
+                Some((zoned.place, named(&zoned.monitor, window::monitors())?))
+            }
+            Fills::Maximized(screen, place) => Some((*place, screen.clone())),
+        }
+    }
+
+    /// Puts a window that fills the screen back there if its app changed its size, such as RuneLite when its
     /// panel opens. After a change of the monitors it goes back from anywhere.
     fn hold(&mut self, window: Window, from_anywhere: bool) {
         // while it is on its way, or was just put there, on_settle does this
         let is_settling = self.settling.iter().any(|s| s.window == window);
-        if is_settling || window.is_minimized() || !window.is_here() || self.screens_change {
+        let is_there = window.exists() && window.is_here() && !window.is_minimized();
+        if is_settling || !is_there || self.screens_change {
             return;
         }
         if self.is_busy() {
             self.look_later(window, LATER);
             return;
         }
-        if window.is_maximized() {
+        let Some(fills) = self.held.get(&window).map(|held| held.fills.clone()) else {
+            return;
+        };
+        let is_screen = matches!(fills, Fills::Screen(_));
+        let is_maximized = matches!(fills, Fills::Maximized(..));
+        // The app or the user did that. If it fills the screen in another way by now, that is soon seen.
+        if window.is_maximized() != is_maximized {
             self.stop_holding(window);
             return;
         }
+        let Some((place, screen)) = self.held_place(window) else {
+            return;
+        };
+        if is_maximized && window.screen().as_ref() != Some(&screen) {
+            // Windows gave it another place, as it is on another monitor or this one changed
+            self.stop_holding(window);
+            return;
+        }
+        let now = if is_maximized {
+            window.outside()
+        } else {
+            window.place()
+        };
         let Some(held) = self.held.get_mut(&window) else {
             return;
         };
-        let mut screens = window::screens().into_iter();
-        // a monitor that is gone can come back
-        let Some(screen) = screens.find(|screen| screen.name == held.screen) else {
-            return;
-        };
-        let now = window.place();
         if held.reached != Some(now) {
             held.reached = None;
         }
-        if now == screen.full || held.reached.is_some() && !from_anywhere {
+        if now == place || held.reached.is_some() && !from_anywhere {
             return;
         }
-        let (x, y) = now.center();
-        let (x, y) = (x as i32, y as i32);
-        let is_on_it = (screen.full.left..screen.full.right).contains(&x)
-            && (screen.full.top..screen.full.bottom).contains(&y);
-        if !is_on_it && !from_anywhere {
-            // moved away, such as by a shortcut of Windows
+        if !is_screen && now == screen.full {
+            // such as a video over the whole screen, which goes back after
+            return;
+        }
+        let stays = if is_screen {
+            let (x, y) = now.center();
+            let (x, y) = (x as i32, y as i32);
+            (place.left..place.right).contains(&x) && (place.top..place.bottom).contains(&y)
+        } else {
+            zones::keeps_corner(place, now)
+        };
+        if !stays && !from_anywhere {
+            // moved away, such as by a shortcut of Windows, or its app has a button for a smaller size
             self.stop_holding(window);
+            if self.zoned.contains_key(&window) && self.settings.dynamic {
+                self.look_later(window, QUIET);
+            }
             return;
         }
         let times = held.times.filter(|(_, last)| last.elapsed() < IN_A_ROW);
@@ -2576,8 +2699,15 @@ impl App {
             return;
         }
         held.times = Some((times + 1, Instant::now()));
-        log(&format!("{}: fullscreen, but was {now:?}", about(window)));
-        self.put(window, screen.full);
+        log(&format!(
+            "{}: fills the screen, but was {now:?}",
+            about(window)
+        ));
+        if is_maximized {
+            window.move_outside(place);
+        } else {
+            self.put(window, place);
+        }
     }
 
     /// The user has moved this window or changed its size, and is done.
@@ -2585,11 +2715,14 @@ impl App {
         let Some(held) = self.held.get(&window) else {
             return;
         };
-        let place = window.place();
-        let mut screens = window::screens().into_iter();
-        let stays = held.reached == Some(place)
-            || screens.any(|screen| screen.name == held.screen && screen.full == place);
-        if !stays {
+        let is_maximized = matches!(held.fills, Fills::Maximized(..));
+        let place = if is_maximized {
+            window.outside()
+        } else {
+            window.place()
+        };
+        let reached = held.reached == Some(place);
+        if !reached && self.held_place(window).is_none_or(|held| held.0 != place) {
             self.stop_holding(window);
         }
     }

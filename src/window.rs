@@ -1431,6 +1431,11 @@ impl Window {
         }
     }
 
+    /// If it was maximized when its border went.
+    pub fn was_maximized(self) -> bool {
+        self.has(NORMAL)
+    }
+
     fn has(self, mark: PCWSTR) -> bool {
         !unsafe { GetPropW(self.hwnd(), mark) }.is_invalid()
     }

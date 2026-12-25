@@ -352,6 +352,15 @@ pub fn is_frame(sides: [i32; 4]) -> bool {
     is_even && (1..=MOST).contains(&left)
 }
 
+/// If at least one corner of a window is still where it was, or nearly. An app that only gets wider or narrower
+/// keeps one, and one that gets out of being maximized does not.
+pub fn keeps_corner(before: Rect, now: Rect) -> bool {
+    const NEAR: i32 = 3;
+    let near = |a: i32, b: i32| (a - b).abs() <= NEAR;
+    (near(before.left, now.left) || near(before.right, now.right))
+        && (near(before.top, now.top) || near(before.bottom, now.bottom))
+}
+
 /// The rectangle around some zones.
 pub fn around(zones: &[Rect], chosen: &[usize]) -> Option<Rect> {
     let chosen = chosen.iter().filter_map(|zone| zones.get(*zone).copied());
@@ -792,6 +801,17 @@ mod tests {
 
     fn zones(layout: &str, space: i32) -> Vec<Rect> {
         Layout::parse(layout).unwrap().zones(AREA, space)
+    }
+
+    #[test]
+    fn a_window_that_only_got_wider_keeps_a_corner() {
+        let before = Rect::new(0, 0, 3440, 1392);
+        for right in [3460, 3076] {
+            assert!(keeps_corner(before, Rect::new(0, 0, right, 1392)));
+        }
+        assert!(keeps_corner(before, Rect::new(364, 0, 3440, 1392)));
+        assert!(!keeps_corner(before, Rect::new(300, 200, 1500, 900)));
+        assert!(!keeps_corner(before, Rect::new(300, 0, 1500, 900)));
     }
 
     #[test]

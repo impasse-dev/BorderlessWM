@@ -87,8 +87,7 @@ This page lists what is open. Pick a window, then:
 
 - Click a zone to put the window there, or one of the small layouts to change the layout.
 - **Borderless** takes the title bar and the frame off.
-- **Fullscreen** covers the whole monitor. Again to go back to how the window was. If the app changes the size of its window
-  while it is fullscreen, such as RuneLite when its panel opens, the window goes right back to covering the monitor.
+- **Fullscreen** covers the whole monitor. Again to go back to how the window was.
 - **Always on top** keeps it over other windows.
 - **Exclude** leaves the app alone: no border changes, snapping, dragging or profile. A second click
   includes it again.
@@ -117,6 +116,10 @@ Win + arrow keys move the active window to the next zone in that direction, and 
 stretch it over more zones. If two zones are next to the window on that side, such as two above each other next to
 a high one, it goes to the one without a window. A zone that is straight ahead is always the one, also with a window
 in it.
+
+A window that fills the screen goes on filling it. If its app changes its size, such as RuneLite when its panel opens, it
+goes right back. That is the same for Win + Space, a maximized window, and one that is dropped over all zones. It ends when
+you move the window or change its size, or when its app makes it smaller than maximized with its own button.
 
 Win + Alt + arrow keys swap the active window with the one in the next zone. Each gets the place and the size of the
 other, and the active window stays the active one. If there are several windows in that zone, it is the one on top. If
