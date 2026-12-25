@@ -172,7 +172,7 @@ impl View {
             card.label(RichText::new(about).color(DIM).size(13.0));
         });
         ui.add_space(8.0);
-        self.all_borderless(ui, "You can leave out single apps later");
+        self.all_borderless(ui, "You can exclude single apps later");
         ui.add_space(8.0);
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;

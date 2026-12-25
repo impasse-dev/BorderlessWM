@@ -7,6 +7,7 @@
 - [Zones and layouts](#zones-and-layouts)
 - [The mouse](#the-mouse)
 - [Profiles](#profiles)
+- [Setups](#setups)
 - [Settings](#settings)
 - [Updates](#updates)
 - [Several monitors](#several-monitors)
@@ -43,6 +44,7 @@ it and choose **Quit** to stop the app and put all borders back.
 | Win + down, in the lowest zone | Minimises the window. Win + up right after that brings it back |
 | Win + Alt + arrow keys | Swaps the window with the one in the next zone in that direction |
 | Win + Ctrl + Alt + arrow keys | Stretches the window over more zones |
+| Win + Ctrl + Shift + arrow keys | Switches to the window in that direction, and moves nothing |
 | Win + Ctrl + number | Changes the layout of the monitor with the mouse |
 | Win + PgUp or PgDn | Goes through the windows in the same zone |
 
@@ -52,10 +54,16 @@ Win + arrow keys and Win + PgUp or PgDn are always the same.
 Up to version 0.32.3, Win + Ctrl + Alt + number changed the layout. To have that back, click **Change the layout** in
 Settings > Shortcuts, hold those keys and press a number.
 
-Win + M and Win + Q also work in excluded apps. Closing is the same as a click on the close button, so an app can still
+Win + Ctrl + Shift + arrow keys make the window to the left, to the right, above or below the active one. It has to be one
+that you can see: windows behind others and minimised ones do not count. If two are next to it, such as two above each
+other next to a high one, it is the one that you used last. This works with every window, also outside of zones, on
+another monitor, and while snapping is off.
+
+Win + M, Win + Q and the keys to switch windows also work in excluded apps. Closing is the same as a click on the close button, so an app can still
 ask to save your work.
 
-An app can also have a [shortcut that opens it](#a-shortcut-that-opens-an-app).
+An app can also have a [shortcut that opens it](#a-shortcut-that-opens-an-app), and a [setup](#setups) one that opens a few
+apps at once.
 
 [The mouse](#the-mouse) has what you can do with it.
 
@@ -69,6 +77,7 @@ mode of Windows, unless you choose one in Settings > Appearance > Colours.
 | Option | What it does |
 | --- | --- |
 | A layout | Changes to it, on the monitor where the menu is open |
+| A setup | Starts one of your first eight [setups](#setups), and closes the menu. Only there if you have saved one |
 | **Snap windows to zones** | Turns snapping on or off. Off gives Win + arrow keys back to Windows |
 | **All windows borderless** | Takes the border off every window, new ones too, or puts them back |
 | **See what is new in …** | Opens the screen for a new version, see [Updates](#updates). Only there if there is one |
@@ -95,7 +104,10 @@ This page lists what is open. Pick a window, then:
   **Bookmark zone** in the zone of the window, or click that zone again.
 - **Advanced options** are saved in the profile too, see [Profiles](#profiles).
 
-**Make all windows borderless**, or Win + Ctrl + B, takes the border off every window, also of ones that open
+Right-click a window in the list for a menu with the same four buttons, and **Save as profile**. If the app has a profile,
+that is **Edit profile**.
+
+**All windows borderless**, or Win + Ctrl + B, takes the border off every window, also of ones that open
 later. Turning it off gives the borders back, except to windows that you made borderless yourself or with a
 profile. If you give one window its border back while this is on, its app keeps it from then on.
 
@@ -195,10 +207,20 @@ Settings > Mouse always shows which keys these are.
 
 ![The Profiles page](images/profiles.png)
 
-A profile is what happens when an app opens. The window can open **anywhere**, in a **zone**, at an **exact
-size**, **fullscreen**, or be **excluded**. It can also be borderless and always on top. **Add an app** makes a
-profile for an app that is not open. Excluded apps are at the bottom of the list.
+A profile is what happens when an app opens. It has the same options as the [Windows](#windows) page:
 
+- Click a zone to bookmark it, and the app opens there. Click it again, and the app opens anywhere.
+- **Borderless**, **Fullscreen** and **Always on top** are how it opens. **Exclude** leaves the app alone, until you click
+  it again.
+- **Advanced options** has the rest.
+
+**New profile** makes one for an app, which does not have to be open.
+
+The list also has your [setups](#setups), which are at the top. Click **Excluded** at the bottom to see the excluded apps.
+
+These are the advanced options:
+
+- **Exact size**: opens at this place and size, in place of a zone. It is only on the Profiles page.
 - **Title contains**: only for windows with these words in the title. It is looked at again when the title
   changes, and it goes before a profile of the same app without a title.
 - **If it has several windows**: all in the same place, each in the next free zone, or only the first.
@@ -232,6 +254,49 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 - Older apps from the Microsoft Store have to be open while you set the shortcut, on the Windows page. If you want one
   for several of them, give each profile a title.
 
+## Setups
+
+![A setup on the Profiles page](images/setups.png)
+
+A setup is a few windows with their places, such as a game, a chat and a browser. One shortcut opens the apps that are
+closed and puts every window in its place.
+
+1. Put your windows where you want them.
+2. On the Profiles page, click **New setup**. Take out the windows that do not belong, and give it a name.
+3. Click **None** next to **Shortcut to start it**, and press the keys. One that is in use is refused.
+
+You can also start it with **Start** on its page, or from the [tray menu](#the-tray-menu).
+
+When you start it:
+
+- All closed apps start at the same time, and each goes to its place as soon as it opens. A slow one does not hold up the
+  others.
+- Open apps are only moved. They are not started again, and minimised ones come back.
+- The first window in the list becomes the active one, unless you have gone to another window by then. The arrow next to a
+  window moves it up in the list.
+- The layout changes to the one that you saved, with the sizes that the zones had.
+- Pressing the shortcut again puts everything back in place.
+
+For each setup you can change:
+
+- **The place of each window**: a zone, fullscreen, or the exact size that it had when you saved it.
+- **Add an open window**, or the cross next to a window to take it out.
+- **Other windows**: **Send behind** leaves them open behind the setup. **Minimise** also takes them off the screen,
+  except for excluded apps. None of them is closed.
+- **Save again** replaces the places with where the windows are now. Windows that are closed keep the place that they had.
+
+Good to know:
+
+- The setup only has the places and whether a window has a border. Everything else, such as always on top, still comes
+  from the profile of the app. An app needs no profile to be in a setup.
+- If a profile has another place for the app, the setup goes first when you start it. If you open the app by itself, its
+  profile counts.
+- It does not remember what was open inside an app, such as documents or tabs.
+- If an app has two windows in a setup, it is started once. The second window gets its place if the app opens it by itself.
+- An app that has no window after two minutes is named in a message, and the others stay as they are.
+- If a zone is gone because you changed the layout, that window is left where it is, and the page says so.
+- A window on another virtual desktop stays there, because Windows does not let one app move the windows of another.
+
 ## Settings
 
 ![The Snapping settings](images/settings.png)
@@ -245,7 +310,7 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
   - **Run as administrator** also changes apps that run as administrator. Windows asks each time the app
     starts. If you say no, it runs without.
   - **Settings folder** opens the folder with the app and [its files](settings-file.md).
-  - **Reset settings** keeps your layouts, profiles and excluded apps.
+  - **Reset settings** keeps your layouts, profiles, setups and excluded apps.
 
 **Snapping**
 
@@ -296,9 +361,10 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 
 - The ones for the **active window** and the **global** ones can be changed or removed. Each needs Win, Ctrl or
   Alt.
-- **Swap with the next zone** and **Stretch over more zones** always have the arrow keys, and **Change the layout** always
-  has the numbers. You choose what to hold with them: click the shortcut, hold the keys, and press an arrow key or a
+- **Swap with the next zone**, **Stretch over more zones** and **Switch to the window beside it** always have the arrow
+  keys, and **Change the layout** always has the numbers. You choose what to hold with them: click the shortcut, hold the keys, and press an arrow key or a
   number.
+- **Start a setup** lists the shortcuts of your [setups](#setups).
 - **All other shortcuts** lists the ones that are always the same.
 
 **Monitors and desktops** has the options for [several monitors](#several-monitors) and
@@ -318,7 +384,7 @@ The screen opens by itself once for each version. It waits until you have not us
 seconds, nothing is fullscreen and the app's window is closed, and it leaves the keyboard with the app that you use.
 
 To put in a new version, quit BorderlessWM, put the new `BorderlessWM.exe` in the place of the old one, and open it.
-Your settings, layouts and profiles stay, because they are in other files in that folder.
+Your settings, layouts, profiles and setups stay, because they are in other files in that folder.
 
 Turn off **Check for updates** in Settings > General if the app should never go online. GitHub sees your internet
 address, as every website does. The app sends its name and nothing else: not its version, and nothing about you or your
@@ -343,7 +409,7 @@ You can also choose the first layout of a horizontal and of a vertical monitor.
 ## Virtual desktops
 
 Each desktop has its own layouts, which can be turned off in Settings > Monitors and desktops. Resizing windows
-together, going through windows and changing the layout only touch the desktop that you see. "Make all windows
+together, going through windows and changing the layout only touch the desktop that you see. "All windows
 borderless" changes the windows of another desktop when you go there.
 
 ## Conflicts with Windows
@@ -380,13 +446,15 @@ These features overlap:
 
 - **Shortcuts do nothing in one app.** It probably runs as administrator. Turn on **Run as administrator** in Settings >
   General > Advanced.
-- **An app is excluded by mistake.** Press Win + Shift + B in it, or click Excluded on the Windows page.
+- **An app does not move, or keeps its border for a while.** It is frozen or busy. BorderlessWM goes on with all other
+  windows, and the app follows as soon as it answers again.
+- **An app is excluded by mistake.** Press Win + Shift + B in it, or click **Exclude** on the Windows page.
 - **A window is a bit larger than its zone.** Some apps have a smallest size, and do not go below it. With
   [dynamic zones](#dynamic-zones), the windows next to it make room if they can.
 - **Windows next to an app change their size by themselves.** The app needs more room than its zone has. Turn off
   **Dynamic zones** in Settings > Snapping if you do not want that.
 - **Resizing is not smooth in one app.** Turn on **Only show an outline while resizing** in Settings > Mouse.
-- **A profile does nothing.** Try "Wait before changing it" under Fine tuning, because some apps set their own size
+- **A profile does nothing.** Try "Wait before changing it" under Advanced options, because some apps set their own size
   while they start.
 - **The shortcut of an app does nothing, or opens something else.** Open the app once in the way that you usually do, or
   choose the right file at **What it opens** in its profile.

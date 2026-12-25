@@ -27,6 +27,8 @@ pub const GROW: u32 = WM_APP + 3;
 pub const LAYOUT: u32 = WM_APP + 4;
 /// the key is in wparam
 pub const SWAP: u32 = WM_APP + 15;
+/// the key is in wparam
+pub const SWITCH: u32 = WM_APP + 5;
 pub const CYCLE: u32 = WM_APP + 6;
 /// the value is 1 for the next monitor, 0 for the one before
 pub const ROTATE: u32 = WM_APP + 10;
@@ -123,7 +125,8 @@ pub fn apply(settings: &Settings) {
     }
     if let Ok(mut apps) = APPS.lock() {
         let keys = settings.openers().filter_map(|(_, profile)| profile.keys);
-        *apps = keys.map(code_of).collect();
+        let setups = settings.setups.iter().filter_map(|setup| setup.keys);
+        *apps = keys.chain(setups).map(code_of).collect();
     }
     for (to, held) in SERIES.iter().zip(settings.series) {
         to.store(held.map_or(0, marks), Relaxed);
@@ -303,6 +306,10 @@ fn wanted(key: &KBDLLHOOKSTRUCT) -> Option<(u32, usize)> {
     let is = |series: Series| {
         held != 0 && series.has(code) && held == SERIES[series as usize].load(Relaxed)
     };
+    // it changes nothing about a window, so it is also there for excluded apps and without snapping
+    if is(Series::Switch) {
+        return Some((SWITCH, code as usize));
+    }
     let message = match direction(code) {
         Some(_) if held == WIN => Some(SNAP),
         _ if is(Series::Swap) => Some(SWAP),

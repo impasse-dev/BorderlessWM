@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 
 use eframe::egui::{
-    Align, Align2, Button, Color32, ColorImage, ComboBox, CursorIcon, FontId, Id, Label,
-    Layout as Flow, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align, Align2, Color32, ColorImage, ComboBox, CursorIcon, FontId, Id, Label, Layout as Flow,
+    Pos2, Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextureHandle,
+    TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use super::{
@@ -21,6 +21,8 @@ use crate::{FILL_WINDOW, MOVE_WINDOW, TOGGLE_WINDOW, TOP_WINDOW};
 
 /// of the list on the left, here and on the page with profiles
 const LIST: f32 = 300.0;
+/// of the menu of a window
+const MENU: f32 = 210.0;
 /// of the line below the options of a window, which stays when they scroll
 const FOOT: f32 = 58.0;
 
@@ -29,25 +31,27 @@ pub struct Listed {
     pub title: String,
     pub app: String,
     pub path: String,
-    borderless: bool,
+    pub borderless: bool,
     on_top: bool,
-    minimized: bool,
+    pub minimized: bool,
     /// its app is left alone
     pub excluded: bool,
     /// where it is now
-    place: Place,
+    pub place: Place,
 }
 
-/// What the picture of the zones has for an open window, and not for a profile.
+/// What the picture of the zones has besides the zones.
 #[derive(Default)]
 pub struct Own {
     /// the zone that its profile has
-    bookmarked: Option<usize>,
+    pub bookmarked: Option<usize>,
     /// if a zone can be bookmarked
-    works: bool,
+    pub works: bool,
+    /// if the layouts are below the zones
+    pub layouts: bool,
     /// clicked: another layout, and the zone whose bookmark changes
-    layout: Option<usize>,
-    mark: Option<usize>,
+    pub layout: Option<usize>,
+    pub mark: Option<usize>,
 }
 
 /// Options that are not saved yet.
@@ -59,6 +63,13 @@ pub struct Draft {
 
 #[derive(Default)]
 pub struct Icons(HashMap<String, Option<TextureHandle>>);
+
+/// What was clicked in the menu of a window.
+enum Picked {
+    Tile(Tile),
+    /// saves a profile, or opens the one that it has
+    Profile,
+}
 
 /// What to do with a window.
 enum Change {
@@ -99,14 +110,14 @@ impl Listed {
             return "Excluded".into();
         }
         if self.minimized {
-            return "Minimized".into();
+            return "Minimised".into();
         }
         let border = if self.borderless {
             "Borderless"
         } else {
             "Has a border"
         };
-        let on_top = self.on_top.then(|| "On top".to_owned());
+        let on_top = self.on_top.then(|| "Always on top".to_owned());
         let parts = [place_name(self.place), Some(border.to_owned()), on_top];
         parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
@@ -120,6 +131,26 @@ impl Listed {
             profile.place = Place::Screen;
         } else if profile.place == Place::Screen && !self.minimized {
             profile.place = Place::Free;
+        }
+    }
+
+    fn is_on(&self, tile: Tile) -> bool {
+        match tile {
+            Tile::Borderless => self.borderless,
+            Tile::Fullscreen => self.place == Place::Screen,
+            Tile::OnTop => self.on_top,
+            Tile::Exclude => self.excluded,
+        }
+    }
+
+    /// What a click on one of the large buttons does.
+    fn change(&self, tile: Tile) -> Change {
+        let on = !self.is_on(tile);
+        match tile {
+            Tile::Borderless => Change::Borderless(on),
+            Tile::Fullscreen => Change::Full(on),
+            Tile::OnTop => Change::OnTop(on),
+            Tile::Exclude => Change::Exclude(on),
         }
     }
 
@@ -176,14 +207,30 @@ pub fn mark(ui: &Ui, rect: Rect, chosen: bool, hovered: bool) {
 pub fn item(
     ui: &mut Ui,
     icon: Option<&TextureHandle>,
+    text: (&str, &str),
+    chosen: bool,
+) -> Response {
+    any_item(ui, text, chosen, |ui, place| paint_app(ui, place, icon))
+}
+
+/// The same for something that is no app.
+pub fn item_with(ui: &mut Ui, icon: char, text: (&str, &str), chosen: bool) -> Response {
+    any_item(ui, text, chosen, |ui, place| {
+        paint_icon(ui, place, icon, 24.0, TEXT);
+    })
+}
+
+fn any_item(
+    ui: &mut Ui,
     (name, about): (&str, &str),
     chosen: bool,
+    paint: impl FnOnce(&Ui, Rect),
 ) -> Response {
     let size = vec2(ui.available_width(), 54.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     mark(ui, rect, chosen, response.hovered());
     let place = Rect::from_center_size(rect.left_center() + vec2(28.0, 0.0), Vec2::splat(28.0));
-    paint_app(ui, place, icon);
+    paint(ui, place);
     let text = Rect::from_x_y_ranges(rect.left() + 54.0..=rect.right() - 10.0, rect.y_range());
     let middle = text.center().y;
     let name = RichText::new(name).color(TEXT);
@@ -224,6 +271,22 @@ pub fn group(ui: &mut Ui, name: &str) {
         ui.label(RichText::new(name).color(DIM).size(12.0));
     });
     ui.add_space(2.0);
+}
+
+/// The same for a part that opens and closes. Gives if it was clicked.
+pub fn group_fold(ui: &mut Ui, name: &str, open: bool) -> bool {
+    ui.add_space(10.0);
+    let size = vec2(ui.available_width(), 28.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let color = if response.hovered() { TEXT } else { DIM };
+    let at = rect.left_center() + vec2(14.0, 0.0);
+    let font = FontId::proportional(12.0);
+    ui.painter()
+        .text(at, Align2::LEFT_CENTER, name, font, color);
+    let icon = if open { icons::UP } else { icons::DOWN };
+    let place = Rect::from_center_size(rect.right_center() - vec2(16.0, 0.0), Vec2::ZERO);
+    paint_icon(ui, place, icon, 16.0, color);
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
 /// What the panel says about an excluded app.
@@ -383,32 +446,97 @@ pub fn head(ui: &mut Ui, icon: Option<&TextureHandle>, name: &str, about: &str) 
     });
 }
 
-/// The same with a quiet button in the corner. Gives if it was clicked.
-pub fn head_with(
+/// The large buttons in the panel, which are also in the menu of a window.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tile {
+    Borderless,
+    Fullscreen,
+    OnTop,
+    Exclude,
+}
+
+impl Tile {
+    const ALL: [Self; 4] = [
+        Self::Borderless,
+        Self::Fullscreen,
+        Self::OnTop,
+        Self::Exclude,
+    ];
+
+    fn looks(self) -> (char, &'static str) {
+        match self {
+            Self::Borderless => (icons::BORDER, "Borderless"),
+            Self::Fullscreen => (icons::FULL, "Fullscreen"),
+            Self::OnTop => (icons::PIN, "Always on top"),
+            Self::Exclude => (icons::EXCLUDE, "Exclude"),
+        }
+    }
+
+    fn action(self) -> Option<Action> {
+        match self {
+            Self::Borderless => Some(Action::Border),
+            Self::Fullscreen => Some(Action::Fill),
+            Self::OnTop => None,
+            Self::Exclude => Some(Action::Exclude),
+        }
+    }
+}
+
+/// All of them next to each other, with their keys if there are some. Only the last one works for an
+/// excluded app. Gives the one that was clicked.
+pub fn tiles(
     ui: &mut Ui,
-    icon: Option<&TextureHandle>,
-    (name, about): (&str, &str),
-    button: &str,
-) -> bool {
-    let row = ui.horizontal(|ui| {
-        // the name is cut off before the button
-        let width = ui.available_width();
-        ui.scope(|ui| {
-            ui.set_max_width(width - 40.0);
-            head(ui, icon, name, about);
-        });
-        let right = Flow::right_to_left(Align::Center);
-        let quiet = Button::new(RichText::new(button).color(DIM))
-            .fill(Color32::TRANSPARENT)
-            .stroke(Stroke::new(1.0, LINE));
-        ui.with_layout(right, |ui| ui.add(quiet).clicked()).inner
+    keys: Option<&dyn Fn(Action) -> Option<String>>,
+    is_on: impl Fn(Tile) -> bool,
+) -> Option<Tile> {
+    let excluded = is_on(Tile::Exclude);
+    let height = if keys.is_some() { 80.0 } else { 64.0 };
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let size = vec2((ui.available_width() - 30.0) / 4.0, height);
+        for one in Tile::ALL {
+            let works = !excluded || one == Tile::Exclude;
+            let (icon, name) = one.looks();
+            let keys = keys
+                .zip(one.action())
+                .and_then(|(keys, action)| keys(action));
+            let text = (name, keys.as_deref().unwrap_or_default());
+            let add = |ui: &mut Ui| tile(ui, size, icon, text, works && is_on(one));
+            if ui.add_enabled_ui(works, add).inner {
+                clicked = Some(one);
+            }
+        }
     });
-    row.inner
+    clicked
+}
+
+/// One line of the menu of a window. Gives if it was clicked.
+fn menu_line(ui: &mut Ui, name: &str, on: bool, paint: impl FnOnce(&Ui, Rect, Color32)) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(MENU, 34.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 5.0, LINE);
+    }
+    let color = if on { ACCENT } else { TEXT };
+    let place = Rect::from_center_size(rect.left_center() + vec2(20.0, 0.0), Vec2::ZERO);
+    paint(ui, place, color);
+    let at = rect.left_center() + vec2(42.0, 0.0);
+    let font = FontId::proportional(14.0);
+    ui.painter().text(at, Align2::LEFT_CENTER, name, font, TEXT);
+    if on {
+        let place = Rect::from_center_size(rect.right_center() - vec2(18.0, 0.0), Vec2::ZERO);
+        paint_icon(ui, place, icons::CHECK, 16.0, ACCENT);
+    }
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    if response.clicked() {
+        ui.close();
+    }
+    response.clicked()
 }
 
 /// A large button that stays on: an icon, a name and its keys.
-fn tile(ui: &mut Ui, width: f32, icon: char, (name, keys): (&str, &str), on: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 80.0), Sense::click());
+fn tile(ui: &mut Ui, size: Vec2, icon: char, (name, keys): (&str, &str), on: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let fill = match (on, response.hovered()) {
         (true, _) => Color32::from_rgb(0x17, 0x38, 0x4A),
         (false, true) => Color32::from_rgb(0x3E, 0x3E, 0x3E),
@@ -547,7 +675,7 @@ impl View {
     pub fn all_borderless(&mut self, ui: &mut Ui, about: &str) {
         let mut all = self.settings.all_borderless;
         card(ui, |ui| {
-            super::line(ui, "Make all windows borderless", about, |ui| {
+            super::line(ui, "All windows borderless", about, |ui| {
                 switch(ui, &mut all);
             });
         });
@@ -561,6 +689,7 @@ impl View {
     fn window_list(&mut self, ui: &mut Ui) {
         let selected = self.selected();
         let mut select = None;
+        let mut picked = None;
         let scroll = ScrollArea::vertical().auto_shrink(false).id_salt("windows");
         scroll.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -574,14 +703,71 @@ impl View {
                 } else {
                     item(ui, icon.as_ref(), text, chosen)
                 };
-                if response.clicked() {
+                // the panel is about the window that has the menu
+                if response.clicked() || response.secondary_clicked() {
                     select = Some(index);
                 }
+                response.context_menu(|ui| {
+                    if let Some(what) = self.window_menu(ui, listed) {
+                        picked = Some((index, what));
+                    }
+                });
             }
         });
         if let Some(index) = select {
             self.select(index);
         }
+        if let Some((index, what)) = picked {
+            // it goes to the monitor of the panel
+            self.select(index);
+            match what {
+                Picked::Tile(tile) => self.act(index, self.windows[index].change(tile)),
+                Picked::Profile if self.has_profile(&self.windows[index]) => {
+                    self.edit_profile(index);
+                }
+                Picked::Profile => self.save_profile(index),
+            }
+        }
+    }
+
+    fn has_profile(&self, listed: &Listed) -> bool {
+        let profile = self.settings.profile_for(&listed.app, &listed.title);
+        profile.is_some()
+    }
+
+    /// What a right click on a window opens: the same as the buttons in the panel.
+    fn window_menu(&self, ui: &mut Ui, listed: &Listed) -> Option<Picked> {
+        ui.set_width(MENU);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let works = !listed.excluded;
+        let mut picked = None;
+        for tile in Tile::ALL {
+            let (icon, name) = tile.looks();
+            let on = listed.is_on(tile) && (works || tile == Tile::Exclude);
+            let add = |ui: &mut Ui| {
+                menu_line(ui, name, on, |ui, place, color| {
+                    paint_icon(ui, place, icon, 18.0, color);
+                })
+            };
+            if ui.add_enabled_ui(works || tile == Tile::Exclude, add).inner {
+                picked = Some(Picked::Tile(tile));
+            }
+        }
+        rule(ui);
+        let name = if self.has_profile(listed) {
+            "Edit profile"
+        } else {
+            "Save as profile"
+        };
+        let add = |ui: &mut Ui| {
+            menu_line(ui, name, false, |ui, place, color| {
+                bookmark(ui, place.center(), false, color);
+            })
+        };
+        if ui.add_enabled_ui(works, add).inner {
+            picked = Some(Picked::Profile);
+        }
+        picked
     }
 
     /// Everything about the selected window.
@@ -618,6 +804,7 @@ impl View {
         let place = self.draft(index).1.place;
         let mut own = Own {
             works,
+            layouts: true,
             bookmarked: match place {
                 Place::Zone(zone) => Some(zone),
                 _ => None,
@@ -625,7 +812,7 @@ impl View {
             ..Own::default()
         };
         ui.add_space(6.0);
-        let zones = |ui: &mut Ui| self.zone_box(ui, 200.0, now, Some(&mut own));
+        let zones = |ui: &mut Ui| self.zone_box(ui, 200.0, now, &mut own);
         if let Some(zone) = ui.add_enabled_ui(works, zones).inner {
             change = Some(Change::Zone(zone));
         }
@@ -634,33 +821,12 @@ impl View {
         }
         ui.add_space(6.0);
         let keys = |action| {
-            let keys = self.settings.keys(action);
-            keys.map_or("No shortcut".into(), |keys| keys.name().replace('+', " + "))
+            let keys = self.settings.keys(action)?;
+            Some(keys.name().replace('+', " + "))
         };
-        let is_full = listed.place == Place::Screen;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            let width = (ui.available_width() - 30.0) / 4.0;
-            let mut tile = |icon, name, keys: &str, on: bool| {
-                let add = |ui: &mut Ui| tile(ui, width, icon, (name, keys), on && works);
-                ui.add_enabled_ui(works, add).inner
-            };
-            let (border, full) = (keys(Action::Border), keys(Action::Fill));
-            if tile(icons::BORDER, "Borderless", &border, listed.borderless) {
-                change = Some(Change::Borderless(!listed.borderless));
-            }
-            if tile(icons::FULL, "Fullscreen", &full, is_full) {
-                change = Some(Change::Full(!is_full));
-            }
-            if tile(icons::PIN, "Always on top", "No shortcut", listed.on_top) {
-                change = Some(Change::OnTop(!listed.on_top));
-            }
-            let name = if works { "Exclude" } else { "Excluded" };
-            let text = (name, &*keys(Action::Exclude));
-            if self::tile(ui, width, icons::EXCLUDE, text, !works) {
-                change = Some(Change::Exclude(works));
-            }
-        });
+        if let Some(tile) = tiles(ui, Some(&keys), |tile| listed.is_on(tile)) {
+            change = Some(listed.change(tile));
+        }
         rule(ui);
         let mut profile = self.draft(index).1;
         let before = profile.clone();
@@ -668,9 +834,21 @@ impl View {
         let (title, window) = (listed.title.clone(), listed.window);
         let number = self.base(index).0;
         ui.add_enabled_ui(works, |ui| {
-            advanced(ui, &mut open, &mut profile, &title, |ui, profile| {
-                self.opener(ui, number, profile, Some(window));
+            let keys = profile.keys.map(|keys| {
+                let keys = keys.name().replace('+', " + ");
+                format!("Opens with {keys}")
             });
+            let first = ("Open the app", "Shortcut", keys);
+            advanced(
+                ui,
+                &mut open,
+                &mut profile,
+                Some(&title),
+                first,
+                |ui, profile| {
+                    self.opener(ui, number, profile, Some(window));
+                },
+            );
         });
         self.monitor = monitor;
         if works {
@@ -771,20 +949,28 @@ impl View {
             edit = profile.is_some() && ui.button("Edit profile").clicked();
         });
         if edit {
-            self.entry = self.base(index).0.map(Entry::Profile);
-            self.page = Page::Profiles;
+            self.edit_profile(index);
         }
         if save {
-            let (at, profile) = self.to_save(index);
-            self.drafts.remove(&self.windows[index].window);
-            if let Some(at) = at {
-                self.settings.profiles[at] = profile;
-            } else {
-                self.settings.profiles.push(profile);
-            }
-            self.save();
-            self.list_soon();
+            self.save_profile(index);
         }
+    }
+
+    fn edit_profile(&mut self, index: usize) {
+        self.entry = self.base(index).0.map(Entry::Profile);
+        self.page = Page::Profiles;
+    }
+
+    fn save_profile(&mut self, index: usize) {
+        let (at, profile) = self.to_save(index);
+        self.drafts.remove(&self.windows[index].window);
+        if let Some(at) = at {
+            self.settings.profiles[at] = profile;
+        } else {
+            self.settings.profiles.push(profile);
+        }
+        self.save();
+        self.list_soon();
     }
 
     /// The zones of the monitor in a box, and below them all layouts if it is for an open window.
@@ -794,10 +980,10 @@ impl View {
         ui: &mut Ui,
         height: f32,
         chosen: Option<usize>,
-        mut own: Option<&mut Own>,
+        own: &mut Own,
     ) -> Option<usize> {
         let area = self.monitors.get(self.monitor)?.area;
-        let strip = if own.is_some() { 46.0 } else { 0.0 };
+        let strip = if own.layouts { 46.0 } else { 0.0 };
         let width = ui.available_width();
         let shape = area.width().max(1) as f32 / area.height().max(1) as f32;
         let picture = vec2(height * shape, height).min(vec2(width - 28.0, f32::INFINITY));
@@ -807,8 +993,8 @@ impl View {
         ui.painter().rect_filled(rect, 6.0, BACK);
         let top = rect.center_top() + vec2(0.0, 14.0 + picture.y / 2.0);
         let picture = Rect::from_center_size(top, picture);
-        let clicked = self.zone_picture(ui, picture, chosen, own.as_deref_mut());
-        if let Some(own) = own {
+        let clicked = self.zone_picture(ui, picture, chosen, own);
+        if own.layouts {
             let below = rect.with_min_y(rect.bottom() - strip - 4.0);
             own.layout = self.layout_strip(ui, below);
         }
@@ -924,7 +1110,7 @@ impl View {
         ui: &Ui,
         rect: Rect,
         chosen: Option<usize>,
-        mut own: Option<&mut Own>,
+        own: &mut Own,
     ) -> Option<usize> {
         let monitor = self.monitors.get(self.monitor)?;
         let layout = self.settings.layout(&monitor.name);
@@ -943,9 +1129,10 @@ impl View {
             let response = ui.interact(zone, Id::new(("pick", number)), Sense::click());
             let response = response.on_hover_cursor(CursorIcon::PointingHand);
             if response.clicked() {
-                match &mut own {
-                    Some(own) if chosen == Some(number) => own.mark = Some(number),
-                    _ => clicked = Some(number),
+                if chosen == Some(number) {
+                    own.mark = Some(number);
+                } else {
+                    clicked = Some(number);
                 }
             }
             let line = if response.hovered() {
@@ -964,7 +1151,7 @@ impl View {
             let font = FontId::proportional((zone.height() * 0.3).clamp(12.0, 20.0));
             ui.painter()
                 .text(zone.center(), Align2::CENTER_CENTER, number + 1, font, text);
-            if let Some(own) = own.as_deref_mut().filter(|own| own.works) {
+            if own.works {
                 let (on, is_now) = (own.bookmarked == Some(number), chosen == Some(number));
                 if (on || is_now) && bookmark_button(ui, zone, number, on, is_now) {
                     own.mark = Some(number);

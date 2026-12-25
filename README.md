@@ -23,6 +23,7 @@ opens.
 - **Apps open where you want them.** A profile gives an app its zone, its size or the full screen each time.
 - **A shortcut for each app.** It [opens the app](docs/guide.md#a-shortcut-that-opens-an-app), or brings it to the
   front if it is already open.
+- **Your apps at once.** A [setup](docs/guide.md#setups) opens a few apps with one shortcut, each in its zone.
 - **It leaves apps alone.** It only uses functions that Windows offers to every program, and puts no code in other
   apps. Quitting puts every border back.
 - **Small and private.** One file without an installer. It only goes online to look for a new version on GitHub, sends
@@ -39,6 +40,7 @@ opens.
 | **Win + Q** | Close the active window |
 | **Win + arrow keys** | Move the window to the next zone. Down minimises it from the lowest one |
 | **Win + Alt + arrow keys** | Swap the window with the one in the next zone |
+| **Win + Ctrl + Shift + arrow keys** | Switch to the window beside the active one |
 | **Win + Ctrl + number** | Change the layout |
 | **Win + middle mouse button** | Drag a window from anywhere inside it, to a zone |
 | **Win + Shift + `** | Open the app's window |

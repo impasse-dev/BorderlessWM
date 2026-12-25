@@ -1,18 +1,18 @@
-//! How apps open.
+//! How apps open, and the list with these profiles and the setups.
 
 use eframe::egui::{
-    Align, Align2, Color32, ComboBox, CursorIcon, DragValue, FontId, Frame, Id, Layout as Flow,
-    Margin, Modal, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
-    vec2,
+    Align, Color32, ComboBox, CursorIcon, DragValue, FontId, Frame, Id, Layout as Flow, Margin,
+    Modal, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, UiBuilder, vec2,
 };
 
 use super::apps::{
-    grey_item, group, head, head_with, item, left_alone, place_name, rule, short, side_panel,
-    two_sides,
+    Own, Tile, grey_item, group, group_fold, head, item, item_with, left_alone, place_name, rule,
+    short, side_panel, tiles, two_sides,
 };
-use super::{DIM, LINE, TEXT, View, bare_icon, empty, icons, line, paint_icon, primary, switch};
+use super::{DIM, TEXT, View, bare_icon, empty, icons, line, paint_icon, primary, switch};
 use crate::launch;
 use crate::settings::{Extra, MOST_DELAY, MOST_TRIM, Place, Profile, Spread};
+use crate::setups::list;
 use crate::shortcut::{STORE, STORE_FRAME, name_of};
 use crate::window::Window;
 use crate::zones::Rect as Area;
@@ -20,51 +20,10 @@ use crate::zones::Rect as Area;
 /// What the list and the panel are about.
 #[derive(Clone, PartialEq)]
 pub enum Entry {
+    Setup(usize),
     Profile(usize),
     /// an excluded app
     Never(String),
-}
-
-const WAYS: [&str; 5] = ["Anywhere", "Zone", "Exact size", "Fullscreen", "Excluded"];
-const NEVER: usize = 4;
-
-fn way(place: Place) -> usize {
-    match place {
-        Place::Free => 0,
-        Place::Zone(_) => 1,
-        Place::At(_) => 2,
-        Place::Screen => 3,
-    }
-}
-
-/// One of a few, side by side.
-fn choice(ui: &mut Ui, names: &[&str], now: usize) -> usize {
-    let mut chosen = now;
-    let size = vec2(ui.available_width(), 38.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let line = Stroke::new(1.0, LINE);
-    let back = super::BACK;
-    ui.painter().rect(rect, 7.0, back, line, StrokeKind::Inside);
-    let width = (rect.width() - 6.0) / names.len() as f32;
-    for (index, name) in names.iter().enumerate() {
-        let at = rect.min + vec2(3.0 + index as f32 * width, 3.0);
-        let part = Rect::from_min_size(at, vec2(width, 32.0));
-        let response = ui.interact(part, ui.id().with(("way", index)), Sense::click());
-        let is_now = index == now;
-        if is_now || response.hovered() {
-            let fill = if is_now { 0x45 } else { 0x2D };
-            let fill = Color32::from_gray(fill);
-            ui.painter().rect_filled(part.shrink(1.0), 5.0, fill);
-        }
-        let color = if is_now { TEXT } else { DIM };
-        let font = FontId::proportional(14.0);
-        let middle = Align2::CENTER_CENTER;
-        ui.painter().text(part.center(), middle, *name, font, color);
-        if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-            chosen = index;
-        }
-    }
-    chosen
 }
 
 /// The name of a part that opens, and what is in it.
@@ -199,27 +158,25 @@ fn or(parts: &[String], none: &str) -> String {
     }
 }
 
-/// All three parts below one name, for a window with this title.
+/// All parts below one name, for a window with this title if there is one. The first part has its
+/// name, what it is about, and what it is now if that is not as in a new profile.
 pub fn advanced(
     ui: &mut Ui,
     open: &mut bool,
     profile: &mut Profile,
-    title: &str,
-    shortcut: impl FnOnce(&mut Ui, &mut Profile),
+    title: Option<&str>,
+    (name, what, now): (&str, &str, Option<String>),
+    first: impl FnOnce(&mut Ui, &mut Profile),
 ) {
-    let keys = profile.keys.map(|keys| {
-        let keys = keys.name().replace('+', " + ");
-        format!("Opens with {keys}")
-    });
     let all = [
-        keys.into_iter().collect(),
+        now.into_iter().collect(),
         which_parts(profile),
         front_parts(profile),
         fine_parts(profile),
     ];
     let about = or(
         &all.concat(),
-        "Shortcut, several windows, taskbar, cursor, sound, trimming",
+        &format!("{what}, several windows, taskbar, cursor, sound, trimming"),
     );
     let (top, was_open) = (ui.cursor(), *open);
     fold(ui, open, "Advanced options", &about);
@@ -233,10 +190,10 @@ pub fn advanced(
         ui.add_space(6.0);
         ui.label(RichText::new(name).color(DIM).size(12.0));
     };
-    part(ui, "Open the app");
-    shortcut(ui, profile);
+    part(ui, name);
+    first(ui, profile);
     part(ui, "Which windows");
-    which(ui, profile, Some(title));
+    which(ui, profile, title);
     part(ui, "While it is in front");
     in_front(ui, profile);
     part(ui, "Fine tuning");
@@ -314,7 +271,82 @@ fn fine_tuning(ui: &mut Ui, profile: &mut Profile) {
     });
 }
 
+/// The place that is no zone, which can be the one that the open window has now.
+fn exact_size(ui: &mut Ui, profile: &mut Profile, now: Option<Area>, monitor: Option<Area>) {
+    let was = matches!(profile.place, Place::At(_));
+    let mut on = was;
+    line(ui, "Exact size", "In place of a zone", |ui| {
+        switch(ui, &mut on);
+    });
+    if on && !was {
+        let first = now.or_else(|| monitor.map(half));
+        profile.place = first.map_or(profile.place, Place::At);
+    } else if was && !on {
+        profile.place = Place::Free;
+    }
+    let Place::At(at) = &mut profile.place else {
+        return;
+    };
+    let (mut width, mut height) = (at.width(), at.height());
+    let place = -20_000..=20_000;
+    let size = 50..=20_000;
+    numbers(
+        ui,
+        [
+            ("Left", &mut at.left, place.clone()),
+            ("Top", &mut at.top, place),
+            ("Width", &mut width, size.clone()),
+            ("Height", &mut height, size),
+        ],
+    );
+    (at.right, at.bottom) = (at.left + width, at.top + height);
+    let button = eframe::egui::Button::new("Use its size and place now");
+    let button = ui.add_enabled(now.is_some(), button);
+    let button = button.on_disabled_hover_text("Open the app first.");
+    if let Some(now) = now.filter(|_| button.clicked()) {
+        *at = now;
+    }
+}
+
 impl View {
+    /// The zones and the large buttons, as for an open window. Gives if the one to exclude the app,
+    /// or to include it again, was clicked.
+    fn main_options(&self, ui: &mut Ui, profile: &mut Profile, works: bool) -> bool {
+        let zone = match profile.place {
+            Place::Zone(zone) if works => Some(zone),
+            _ => None,
+        };
+        let mut own = Own {
+            works,
+            bookmarked: zone,
+            ..Own::default()
+        };
+        let zones = |ui: &mut Ui| self.zone_box(ui, 200.0, zone, &mut own);
+        if let Some(clicked) = ui.add_enabled_ui(works, zones).inner {
+            profile.place = Place::Zone(clicked);
+        } else if own.mark.is_some() {
+            profile.place = Place::Free;
+        }
+        ui.add_space(6.0);
+        let is_on = |tile| match tile {
+            Tile::Borderless => profile.borderless,
+            Tile::Fullscreen => profile.place == Place::Screen,
+            Tile::OnTop => profile.has(Extra::OnTop),
+            Tile::Exclude => !works,
+        };
+        let clicked = tiles(ui, None, is_on);
+        match clicked {
+            Some(Tile::Borderless) => profile.borderless ^= true,
+            Some(Tile::Fullscreen) if profile.place == Place::Screen => {
+                profile.place = Place::Free;
+            }
+            Some(Tile::Fullscreen) => profile.place = Place::Screen,
+            Some(Tile::OnTop) => profile.extras[Extra::OnTop as usize] ^= true,
+            Some(Tile::Exclude) | None => {}
+        }
+        clicked == Some(Tile::Exclude)
+    }
+
     /// The shortcut that opens the app, and what it starts. The window is one of the app's, if it
     /// is open.
     pub fn opener(
@@ -369,31 +401,25 @@ impl View {
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         let never = settings.never.iter().cloned().map(Entry::Never);
-        entries
-            .into_iter()
-            .map(|entry| entry.1)
+        let setups = (0..settings.setups.len()).map(Entry::Setup);
+        setups
+            .chain(entries.into_iter().map(|entry| entry.1))
             .chain(never)
             .collect()
     }
 
     pub fn profiles_page(&mut self, ui: &mut Ui) {
         let entries = self.entries();
-        let (list, below, panel) = two_sides(ui, 36.0);
+        let (list, below, panel) = two_sides(ui, 80.0);
         ui.scope_builder(UiBuilder::new().max_rect(below), |ui| {
-            let size = ui.available_size();
-            if ui
-                .add_sized(size, eframe::egui::Button::new("Add an app"))
-                .clicked()
-            {
-                self.adding = Some(String::new());
-            }
+            self.below_profiles(ui);
         });
         let now = self.entry.clone().filter(|entry| entries.contains(entry));
         self.entry = now.or_else(|| entries.first().cloned());
         let Some(entry) = self.entry.clone() else {
             ui.scope_builder(UiBuilder::new().max_rect(panel), |ui| {
-                let about = "A profile says how an app opens. Add one, or save one on the page \
-                             Windows.";
+                let about = "A profile says how an app opens. Make one here, or save one on \
+                             the page Windows. A setup opens several apps in their places.";
                 empty(ui, "No profiles yet", about);
             });
             return;
@@ -405,10 +431,41 @@ impl View {
             scroll.show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let is_never = |entry: &Entry| matches!(entry, Entry::Never(_));
+                let is_setup = |entry: &Entry| matches!(entry, Entry::Setup(_));
+                // without setups there are only apps, which need no name
+                let has_setups = entries.iter().any(is_setup);
+                let is_app = |entry: &Entry| matches!(entry, Entry::Profile(_));
+                let apps = entries.iter().position(is_app).filter(|_| has_setups);
                 let first = entries.iter().position(is_never);
+                let never = entries.iter().filter(|entry| is_never(entry)).count();
+                // without anything else there is nothing that they would be in the way of
+                let excluded = self.excluded || never == entries.len();
                 for (index, other) in entries.into_iter().enumerate() {
+                    if has_setups && index == 0 {
+                        group(ui, "Setups");
+                    }
+                    if apps == Some(index) {
+                        group(ui, "Apps");
+                    }
                     if first == Some(index) {
-                        group(ui, "Excluded");
+                        let open = excluded || is_never(&entry);
+                        if group_fold(ui, &format!("Excluded ({never})"), open) {
+                            self.excluded = !open;
+                            if open && is_never(&entry) {
+                                self.entry = None;
+                            }
+                        }
+                    }
+                    if is_never(&other) && !excluded && !is_never(&entry) {
+                        continue;
+                    }
+                    if let Entry::Setup(number) = other {
+                        let setup = &self.settings.setups[number];
+                        let text = (setup.name.as_str(), &*super::setups::about(setup));
+                        if item_with(ui, icons::ZONES, text, entry == other).clicked() {
+                            self.entry = Some(other);
+                        }
+                        continue;
                     }
                     let (app, title, about) = match &other {
                         Entry::Profile(index) => {
@@ -416,6 +473,7 @@ impl View {
                             (profile.app.clone(), profile.title.as_str(), about(profile))
                         }
                         Entry::Never(app) => (app.clone(), "", "Excluded".to_owned()),
+                        Entry::Setup(_) => continue,
                     };
                     let name = if title.is_empty() {
                         short(&app).to_owned()
@@ -437,6 +495,7 @@ impl View {
             });
         });
         side_panel(ui, panel, 0.0, "profile", |ui| match entry {
+            Entry::Setup(number) => self.setup_panel(ui, number),
             Entry::Profile(index) => self.profile_panel(ui, index),
             Entry::Never(app) => self.never_panel(ui, &app),
         });
@@ -455,93 +514,48 @@ impl View {
             head(ui, icon.as_ref(), name, "When it opens, do this");
             ui.with_layout(Flow::right_to_left(Align::Center), |ui| {
                 ui.menu_button(icons::text(icons::MORE, 20.0), |ui| {
-                    another = ui.button("Add one for another title").clicked();
+                    another = ui.button("New profile for another title").clicked();
                     remove = ui.button("Remove this profile").clicked();
                 });
             });
         });
         ui.add_space(4.0);
-        let now = way(profile.place);
-        let chosen = choice(ui, &WAYS, now);
         let open = |listed: &&super::Listed| {
             listed.app.eq_ignore_ascii_case(&profile.app) && profile.fits(&listed.title)
         };
         let open = self.windows.iter().find(open);
         let exact = open.and_then(super::Listed::exact_place);
-        if chosen != now {
-            let area = self.monitors.get(self.monitor).map(|monitor| monitor.area);
-            profile.place = match chosen {
-                1 => Place::Zone(0),
-                2 => exact
-                    .or_else(|| area.map(half))
-                    .map_or(Place::Free, Place::At),
-                3 => Place::Screen,
-                _ => Place::Free,
-            };
-        }
-        ui.add_space(4.0);
-        match &mut profile.place {
-            Place::Zone(zone) => {
-                if let Some(clicked) = self.zone_box(ui, 132.0, Some(*zone), None) {
-                    *zone = clicked;
-                }
-            }
-            Place::At(at) => {
-                let (mut width, mut height) = (at.width(), at.height());
-                let place = -20_000..=20_000;
-                let size = 50..=20_000;
-                numbers(
-                    ui,
-                    [
-                        ("Left", &mut at.left, place.clone()),
-                        ("Top", &mut at.top, place),
-                        ("Width", &mut width, size.clone()),
-                        ("Height", &mut height, size),
-                    ],
-                );
-                (at.right, at.bottom) = (at.left + width, at.top + height);
-                let button = eframe::egui::Button::new("Use its size and place now");
-                let button = ui.add_enabled(exact.is_some(), button);
-                let button = button.on_disabled_hover_text("Open the app first.");
-                if let Some(exact) = exact.filter(|_| button.clicked()) {
-                    *at = exact;
-                }
-            }
-            Place::Free | Place::Screen => {}
-        }
-        ui.add_space(4.0);
         let window = open.map(super::Listed::window);
-        self.opener(ui, Some(index), &mut profile, window);
-        line(ui, "Borderless", "", |ui| {
-            switch(ui, &mut profile.borderless);
-        });
-        line(ui, "Always on top", "", |ui| {
-            switch(ui, &mut profile.extras[Extra::OnTop as usize]);
-        });
-        let [windows, front, fine] = &mut self.folds;
+        let exclude = self.main_options(ui, &mut profile, true);
         rule(ui);
-        let every = format!("Every {} window", short(&profile.app));
-        let about = match which_parts(&profile) {
-            parts if profile.title.is_empty() => [vec![every], parts].concat().join(" · "),
-            parts => parts.join(" · "),
+        self.opener(ui, Some(index), &mut profile, window);
+        rule(ui);
+        let area = self.monitors.get(self.monitor).map(|monitor| monitor.area);
+        let size = match profile.place {
+            Place::At(at) => Some(format!("Opens at {} × {}", at.width(), at.height())),
+            _ => None,
         };
-        fold(ui, windows, "Which windows", &about);
-        if *windows {
-            which(ui, &mut profile, None);
-            rule(ui);
+        let first = ("Where it opens", "Exact size", size);
+        let mut open = self.advanced;
+        advanced(ui, &mut open, &mut profile, None, first, |ui, profile| {
+            exact_size(ui, profile, exact, area);
+        });
+        self.advanced = open;
+        let setups = self.settings.setups.iter().filter(|setup| {
+            let mut slots = setup.slots.iter();
+            slots.any(|slot| slot.app.eq_ignore_ascii_case(&profile.app))
+        });
+        let setups: Vec<String> = setups.map(|setup| setup.name.clone()).collect();
+        if !setups.is_empty() {
+            let has = if setups.len() == 1 {
+                "has its own place"
+            } else {
+                "have their own places"
+            };
+            let about = format!("{} {has} for this app.", list(&setups));
+            ui.label(RichText::new(about).color(DIM).size(12.0));
         }
-        let about = or(&front_parts(&profile), "Nothing extra");
-        fold(ui, front, "While it is in front", &about);
-        if *front {
-            in_front(ui, &mut profile);
-            rule(ui);
-        }
-        let about = or(&fine_parts(&profile), "No trimming, no wait");
-        fold(ui, fine, "Fine tuning", &about);
-        if *fine {
-            fine_tuning(ui, &mut profile);
-        }
-        if chosen == NEVER {
+        if exclude {
             let app = profile.app.clone();
             self.exclude(&app);
             self.entry = Some(Entry::Never(app));
@@ -557,7 +571,7 @@ impl View {
             };
             self.settings.profiles.insert(index + 1, new);
             self.entry = Some(Entry::Profile(index + 1));
-            self.folds[0] = true;
+            self.advanced = true;
             self.unsaved = true;
         } else if self.settings.profiles[index] != profile {
             self.settings.profiles[index] = profile;
@@ -567,32 +581,18 @@ impl View {
 
     fn never_panel(&mut self, ui: &mut Ui, app: &str) {
         let icon = self.icon_of(ui, app);
-        let text = (short(app), "When it opens, do this");
-        let include = head_with(ui, icon.as_ref(), text, "Include");
+        let name = short(app);
+        ui.horizontal(|ui| head(ui, icon.as_ref(), name, "When it opens, do this"));
         ui.add_space(4.0);
-        let chosen = choice(ui, &WAYS, NEVER);
-        ui.add_space(4.0);
+        // it keeps its profile, but that does nothing now
+        let include = self.main_options(ui, &mut Profile::new(app), false);
+        rule(ui);
         left_alone(ui, app);
         if include {
             self.include(app);
             let same = |profile: &Profile| profile.on && profile.app.eq_ignore_ascii_case(app);
             let index = self.settings.profiles.iter().position(same);
             self.entry = index.map(Entry::Profile);
-        } else if chosen != NEVER {
-            let place = match chosen {
-                1 => Place::Zone(0),
-                2 => {
-                    let monitor = self.monitors.get(self.monitor);
-                    monitor.map_or(Place::Free, |monitor| Place::At(half(monitor.area)))
-                }
-                3 => Place::Screen,
-                _ => Place::Free,
-            };
-            self.include(app);
-            let index = self.profile_of(app);
-            self.settings.profiles[index].place = place;
-            self.entry = Some(Entry::Profile(index));
-            self.unsaved = true;
         }
     }
 
@@ -613,7 +613,7 @@ impl View {
             return;
         };
         let frame = Frame::popup(ui.style()).inner_margin(22);
-        let modal = Modal::new(Id::new("add an app")).frame(frame);
+        let modal = Modal::new(Id::new("new profile")).frame(frame);
         let mut chosen = None;
         let mut cancel = false;
         let has = |app: &str| {
@@ -629,8 +629,13 @@ impl View {
         }
         let shown = modal.show(ui.ctx(), |ui| {
             ui.set_width(380.0);
-            ui.label(RichText::new("Add an app").strong().size(20.0));
+            ui.label(RichText::new("New profile").strong().size(20.0));
             ui.add_space(4.0);
+            let or = if open.is_empty() {
+                "The file name of the app"
+            } else {
+                "Or type its file name"
+            };
             if !open.is_empty() {
                 ui.label(RichText::new("Open now").color(DIM));
                 ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
@@ -646,7 +651,7 @@ impl View {
                 });
                 ui.add_space(4.0);
             }
-            ui.label(RichText::new("Or type its file name").color(DIM));
+            ui.label(RichText::new(or).color(DIM));
             ui.horizontal(|ui| {
                 let edit = TextEdit::singleline(&mut name)
                     .hint_text("For example Game.exe")

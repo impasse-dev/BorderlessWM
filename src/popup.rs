@@ -207,15 +207,21 @@ impl Painter {
                     self.write(name, &self.left, place, theme.text)?;
                     self.switch(place, !other, is_hovered, theme)?;
                 }
-                Choice::Open | Choice::Settings | Choice::Quit | Choice::News => {
+                Choice::Setup(_)
+                | Choice::Open
+                | Choice::Settings
+                | Choice::Quit
+                | Choice::News => {
                     if is_hovered {
                         self.fill(place, theme.panel_hover, 4.0)?;
-                    } else if matches!(item.choice, Choice::Open | Choice::News) {
+                    } else if matches!(item.choice, Choice::Setup(_) | Choice::Open | Choice::News)
+                    {
                         self.fill(place, theme.panel_tile, 4.0)?;
                     }
                     let name = match item.choice {
                         Choice::Open => "Open",
                         Choice::Settings => "Settings",
+                        Choice::Setup(number) => &popup.now.setups[number],
                         Choice::News => &popup.now.news_name(),
                         _ => "Quit",
                     };
@@ -374,7 +380,7 @@ fn choose(index: usize) {
         return;
     };
     match choice {
-        Choice::Open | Choice::Settings | Choice::Quit | Choice::News => close(),
+        Choice::Setup(_) | Choice::Open | Choice::Settings | Choice::Quit | Choice::News => close(),
         _ => change(|popup| {
             popup.now.choose(choice);
             popup.items = popup.now.items();
