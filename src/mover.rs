@@ -18,6 +18,8 @@ pub enum To {
     Place(Rect),
     /// The left and top. The size stays as it is.
     Corner(i32, i32),
+    /// Its border goes at the same time. Also says if its outline is black, should it keep its frame.
+    Borderless(Rect, bool),
 }
 
 #[derive(Default)]
@@ -104,7 +106,9 @@ fn run(window: Window, (state, changed): &(Mutex<State>, Condvar)) {
         let mut now = changed
             .wait_while(lock(state), waiting)
             .unwrap_or_else(PoisonError::into_inner);
-        if now.closed {
+        // the border has to go also if the window goes somewhere else by now
+        let is_needed = |to: &To| matches!(to, To::Borderless(..));
+        if now.closed && !now.next.as_ref().is_some_and(is_needed) {
             return;
         }
         let Some(to) = now.next.take() else {
@@ -114,12 +118,15 @@ fn run(window: Window, (state, changed): &(Mutex<State>, Condvar)) {
         drop(now);
         let started = Instant::now();
         match to {
-            To::Place(place) => window.move_to(place),
+            To::Place(place) => {
+                window.move_to(place);
+            }
             To::Corner(left, top) => {
                 let place = window.place();
-                window.move_to(place.offset(left - place.left, top - place.top))
+                window.move_to(place.offset(left - place.left, top - place.top));
             }
-        };
+            To::Borderless(place, black_outline) => window.show_borderless(place, black_outline),
+        }
         let took = started.elapsed();
         let mut now = lock(state);
         now.busy = false;

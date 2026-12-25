@@ -7,8 +7,10 @@ BorderlessWM only uses public Windows functions, from its own processes. It puts
 - **The main process** has the icon next to the clock, the shortcuts and all changes to windows. It has an
   invisible window, and everything that happens arrives there as a message.
 - **The app's window** is the same exe, started with `--window <page>`. It writes `settings.txt` and tells the
-  main process to read it again. Because it is separate, nothing in it can hold up the keyboard. It only keeps
-  its list of windows up to date while you can see it, and does so less often when another window is in front.
+  main process to read it again. Because it is separate, nothing in it can hold up the keyboard. While
+  you can see it, it hears when windows or settings change, and only draws itself again if something that it shows is
+  different. It also looks by itself every few seconds, in case it missed something. While the mouse only moves over it,
+  it draws itself at most 30 times a second.
 
 Starting the exe again opens the window. Starting another copy or version takes the place of the one that runs:
 the old one quits and undoes its changes, and the new one goes on with the settings in its own folder.
@@ -20,12 +22,12 @@ one that runs.
 
 | For | Windows functions |
 | --- | --- |
-| Borders | `SetWindowLongPtrW` takes the title bar and the frame out of the style of a window. The old style is kept on the window with `SetPropW`, so that a later start can put it back too. A window that leaves room for a frame even then, as browsers do, keeps the invisible frame of Windows, because it draws its own title bar |
+| Borders | `SetWindowLongPtrW` takes the title bar and the frame out of the style of a window. The old style is kept on the window with `SetPropW`, so that a later start can put it back too. A window that leaves room for a frame even then, as browsers do, keeps the invisible frame of Windows, because it draws its own title bar. Where the content of a window starts tells if it does. Apps made with Chromium are known by the class of their window, and for others the result of the first try is kept in `frames.txt` |
 | Black title bars and outlines | `DwmSetWindowAttribute` |
 | Window shadows | `SystemParametersInfoW` with `SPI_SETDROPSHADOW` |
-| Moving | `SetWindowPos`, from a thread for each window, so that a slow app does not hold up the others |
+| Moving | `SetWindowPos`, from a thread for each window, so that a slow app does not hold up the others. A window that opens loses its border in the same step. If a window did not get as small as its zone, its size is remembered until it closes |
 | Shortcuts and dragging | `SetWindowsHookExW` with the low-level keyboard and mouse hooks. They run on their own thread and only post messages |
-| New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, four times a second, for apps that put their border back. For dynamic zones it hears about changes of place and size, but only from the apps of windows that are in zones |
+| New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, four times a second, for apps that put their border back. An app that is known to do that is looked at every few milliseconds in its first five seconds. For dynamic zones it hears about changes of place and size, but only from the apps of windows that are in zones. The same goes for windows that cover a monitor, which are put back when their app changes their size |
 | Zones on the screen | Direct2D and DirectWrite, or GDI if that fails |
 | Sound of an app | The audio sessions of Windows |
 | Looking for a new version | WinHTTP |
@@ -61,7 +63,7 @@ then takes over the windows as they are.
 | `window.rs` | Other apps' windows: what they are, where they are, and their border |
 | `zones.rs`, `edit.rs` | Layouts, the choice of the next zone, and changes to zones. No Windows functions |
 | `dynamic.rs`, `watch.rs` | Zones that make room for a window, and hearing when one changes its size |
-| `settings.rs`, `store.rs`, `places.rs` | The files next to the app |
+| `settings.rs`, `store.rs`, `places.rs`, `frames.rs` | The files next to the app |
 | `outline.rs` | Keeps outlines black when the focus changes, from a thread of its own |
 | `keys.rs` | The keyboard and mouse hooks |
 | `shortcut.rs`, `launch.rs` | Shortcuts that open an app: what they start, what else uses the keys, and starting it |

@@ -4,14 +4,16 @@ mod apps;
 mod editor;
 mod layouts;
 mod news;
+mod pace;
 mod profiles;
 mod settings;
+mod watch;
 mod welcome;
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
 use eframe::egui::{
     self, Align, Align2, Color32, Context, CornerRadius, CursorIcon, FontData, FontDefinitions,
@@ -20,7 +22,6 @@ use eframe::egui::{
     pos2, vec2,
 };
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
-use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, PostMessageW, RemovePropW, SetPropW, WM_CLOSE,
 };
@@ -28,13 +29,15 @@ use windows::core::{PCWSTR, w};
 
 use crate::release::News;
 use crate::settings::Settings;
-use crate::window::{self, Monitor, Sight, Window};
+use crate::window::{self, Monitor, Window};
 use crate::{CHANGED, admin, startup, store};
 
 use apps::{Icons, Listed};
 use editor::Editor;
 use profiles::Entry;
 use settings::{Group, Recording};
+
+pub use watch::tell_window;
 
 const TITLE: &str = "BorderlessWM";
 const BACK: Color32 = Color32::from_rgb(0x20, 0x20, 0x20);
@@ -46,10 +49,6 @@ const DIM: Color32 = Color32::from_rgb(0xA6, 0xA6, 0xA6);
 const ACCENT: Color32 = Color32::from_rgb(0x4C, 0xC2, 0xFF);
 const CHOSEN: Color32 = Color32::from_rgb(0x00, 0x6C, 0xC4);
 const ZONE: Color32 = Color32::from_rgb(0x4A, 0x5A, 0x70);
-/// how often the list of windows and the settings file are looked at
-const REFRESH: Duration = Duration::from_millis(500);
-/// the same while another app is in front
-const REFRESH_BEHIND: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -169,7 +168,8 @@ struct View {
     snap_bar: bool,
     /// a change that is not in the file yet
     unsaved: bool,
-    looked: Option<Instant>,
+    /// when it looks at the windows and the settings again, besides when there is news
+    look_at: Option<Instant>,
     own: Option<Window>,
 }
 
@@ -214,43 +214,11 @@ pub fn run(page: Page) {
             creation.egui_ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
         let context = creation.egui_ctx.clone();
-        thread::spawn(move || watch(&context));
+        thread::spawn(move || watch::run(&context));
         Ok(Box::new(View::new(page)) as Box<dyn eframe::App>)
     };
     if let Err(error) = eframe::run_native(TITLE, options, Box::new(start)) {
         crate::log(&format!("window: {error}"));
-    }
-}
-
-/// The window only draws itself again on its own while it is in front. This does it when it has been
-/// behind another one for a while, and not at all as long as nobody can see it.
-fn watch(context: &Context) {
-    let mut own = None;
-    let mut before = Sight::Front;
-    let mut drawn = Instant::now();
-    let mut was_gone = false;
-    loop {
-        thread::sleep(REFRESH_BEHIND / 2);
-        own = own.or_else(own_window);
-        let sight = own.map_or(Sight::Front, Window::sight);
-        let is_due = match sight {
-            Sight::Hidden => false,
-            Sight::Front => before != sight,
-            Sight::Behind => before == Sight::Hidden || drawn.elapsed() >= REFRESH_BEHIND,
-        };
-        let has_quit = main_window().is_none();
-        if has_quit && was_gone {
-            // a minimised window does not draw, and so it does not close itself
-            let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
-        }
-        was_gone = has_quit;
-        // also to close when the app has quit
-        if is_due || has_quit {
-            drawn = Instant::now();
-            // without a delay it would draw twice
-            context.request_repaint_after(Duration::from_millis(1));
-        }
-        before = sight;
     }
 }
 
@@ -541,7 +509,7 @@ impl View {
             is_administrator: admin::is_on(),
             snap_bar: false,
             unsaved: false,
-            looked: None,
+            look_at: Some(Instant::now()),
         };
         // the monitor that the user is looking at
         let now = window::cursor_monitor();
@@ -565,10 +533,19 @@ impl View {
     }
 
     fn refresh(&mut self, context: &Context) {
-        if self.looked.is_some_and(|looked| looked.elapsed() < REFRESH) {
+        let left = self
+            .look_at
+            .map(|at| at.saturating_duration_since(Instant::now()));
+        let is_due = left.is_some_and(|left| left.is_zero());
+        if !watch::take_news() && !is_due {
+            if let Some(left) = left {
+                context.request_repaint_after(left);
+            }
             return;
         }
-        self.looked = Some(Instant::now());
+        if is_due {
+            self.look_at = None;
+        }
         // the user quit the app from the tray
         if main_window().is_none() {
             context.send_viewport_cmd(ViewportCommand::Close);
@@ -591,7 +568,12 @@ impl View {
 
     /// Someone chose a page in the menu of the icon while this was open.
     fn go_to_page(&mut self) {
-        self.own = self.own.or_else(own_window);
+        if self.own.is_none() {
+            self.own = own_window();
+            if let Some(own) = self.own {
+                pace::keep(own.hwnd());
+            }
+        }
         let Some(own) = self.own else {
             return;
         };
@@ -614,7 +596,7 @@ impl View {
 
     /// After the app has had a moment to change the window.
     fn list_soon(&mut self) {
-        self.looked = Instant::now().checked_sub(REFRESH / 3);
+        self.look_at = Some(Instant::now() + watch::SOON);
     }
 
     fn main_page(&mut self, ui: &mut Ui) {
@@ -657,11 +639,6 @@ impl eframe::App for View {
         let context = ui.ctx().clone();
         self.refresh(&context);
         self.go_to_page();
-        // else the thread does it
-        let sight = self.own.map_or(Sight::Front, Window::sight);
-        if sight == Sight::Front {
-            context.request_repaint_after(REFRESH);
-        }
         let frame = Frame::new()
             .fill(BACK)
             .inner_margin(Margin::symmetric(24, 16));

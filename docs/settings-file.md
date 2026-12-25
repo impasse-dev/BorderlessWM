@@ -6,7 +6,9 @@ notes, but notes of your own are gone after the next change in the app. A line t
 skipped, and named in `log.txt`. A setting that is not in the file has its default.
 
 Other files in the same folder: `places.txt` has the last zone of each app, for "Reopen apps in their last zone".
-`apps.txt` has where the files of apps with a shortcut are. `update.txt` has the newest version with what is new in
+`apps.txt` has where the files of apps with a shortcut are. `frames.txt` has what the app has learned about up to 1000
+apps, one on each line: if one with a title bar of its own keeps its frame, and if one puts its border back when it opens.
+You can delete it, and the app then finds out again. `update.txt` has the newest version with what is new in
 it, and which versions were shown or skipped. `undo.txt` is there while something in Windows is changed, so that it can
 be undone after a crash. `log.txt` starts again each time the app starts. It has the names of apps, but no window
 titles.

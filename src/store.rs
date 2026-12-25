@@ -5,6 +5,7 @@ use std::time::SystemTime;
 use std::{env, fs};
 
 use crate::desktop;
+use crate::frames::Frames;
 use crate::log;
 use crate::places::Places;
 use crate::settings::Settings;
@@ -81,5 +82,17 @@ pub fn known() -> Known {
 pub fn save_known(known: &Known) {
     if let Err(error) = fs::write(file(APPS), known.text()) {
         log(&format!("{APPS}: {error}"));
+    }
+}
+
+const FRAMES: &str = "frames.txt";
+
+pub fn frames() -> Frames {
+    Frames::parse(&fs::read_to_string(file(FRAMES)).unwrap_or_default())
+}
+
+pub fn save_frames(frames: &Frames) {
+    if let Err(error) = fs::write(file(FRAMES), frames.text()) {
+        log(&format!("{FRAMES}: {error}"));
     }
 }

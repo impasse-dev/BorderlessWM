@@ -4,6 +4,7 @@
 mod dynamic;
 mod edit;
 mod flyout;
+mod frames;
 mod grab;
 mod panel;
 mod places;
@@ -329,11 +330,13 @@ mod run {
                 if !is_resizing() {
                     app.on_drag(window, false);
                 }
+                app.let_go(window);
                 app.set_moving(true);
             }),
             EVENT_SYSTEM_MOVESIZEEND => with(|app| {
                 app.on_drop();
                 app.set_moving(false);
+                app.on_moved(window);
             }),
             _ => None,
         };
@@ -462,6 +465,7 @@ mod run {
                     app::FLASH_TIMER => app.on_flash_end(),
                     app::DESKTOP_TIMER => app.on_desktop_end(),
                     app::ADAPT_TIMER => app.on_adapt(),
+                    app::BACK_TIMER => app.on_back_look(),
                     _ => {}
                 });
             }
@@ -475,7 +479,7 @@ mod run {
             tray::TRAY if lparam.0 as u32 == WM_LBUTTONUP => open(ui::Page::Windows),
             tray::TRAY if lparam.0 as u32 == WM_RBUTTONUP => ask(),
             WM_DISPLAYCHANGE => {
-                with(|app| app.on_screen());
+                with(|app| app.on_display());
             }
             WM_SETTINGCHANGE if value as u32 == SPI_SETWORKAREA.0 => {
                 with(|app| app.on_screen());

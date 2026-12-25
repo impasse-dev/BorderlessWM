@@ -20,6 +20,8 @@ const SOON: u32 = WM_APP + 1;
 /// for this long, so that it is right before the next picture of the screen, and then stops.
 const CLOSELY: Duration = Duration::from_millis(120);
 const LOOSELY: Duration = Duration::from_millis(500);
+/// between two times during the first of these, in milliseconds
+const CLOSE_WAIT: u32 = 2;
 
 static THREAD: AtomicU32 = AtomicU32::new(0);
 
@@ -41,13 +43,16 @@ impl Busy {
         }
     }
 
-    /// How long until the next time, or nothing when all is done.
-    fn go_on(&mut self) -> Option<Duration> {
+    /// How long until the next time, in milliseconds, or nothing when all is done.
+    fn go_on(&mut self) -> Option<u32> {
         self.windows
             .retain(|(window, since)| since.elapsed() < LOOSELY && window.keep_black_outline());
         let last = self.windows.iter().map(|known| known.1).max()?;
-        let wait = if last.elapsed() < CLOSELY { 2 } else { 25 };
-        Some(Duration::from_millis(wait))
+        Some(if last.elapsed() < CLOSELY {
+            CLOSE_WAIT
+        } else {
+            25
+        })
     }
 }
 
@@ -107,7 +112,13 @@ pub fn start() {
         loop {
             let wait = BUSY.with_borrow_mut(Busy::go_on);
             if let Some(wait) = wait {
-                thread::sleep(wait);
+                if wait == CLOSE_WAIT {
+                    // this one is exact
+                    thread::sleep(Duration::from_millis(wait.into()));
+                } else {
+                    // a change of the focus does not have to wait for the end of this
+                    MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                }
                 if !PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                     continue;
                 }
