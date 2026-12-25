@@ -27,6 +27,8 @@ pub const GROW: u32 = WM_APP + 3;
 pub const LAYOUT: u32 = WM_APP + 4;
 /// the key is in wparam
 pub const SWAP: u32 = WM_APP + 15;
+/// the key is in wparam
+pub const SWITCH: u32 = WM_APP + 5;
 pub const CYCLE: u32 = WM_APP + 6;
 /// the value is 1 for the next monitor, 0 for the one before
 pub const ROTATE: u32 = WM_APP + 10;
@@ -303,6 +305,10 @@ fn wanted(key: &KBDLLHOOKSTRUCT) -> Option<(u32, usize)> {
     let is = |series: Series| {
         held != 0 && series.has(code) && held == SERIES[series as usize].load(Relaxed)
     };
+    // it changes nothing about a window, so it is also there for excluded apps and without snapping
+    if is(Series::Switch) {
+        return Some((SWITCH, code as usize));
+    }
     let message = match direction(code) {
         Some(_) if held == WIN => Some(SNAP),
         _ if is(Series::Swap) => Some(SWAP),

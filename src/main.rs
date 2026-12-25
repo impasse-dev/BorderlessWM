@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod beside;
 mod dynamic;
 mod edit;
 mod flyout;
@@ -87,7 +88,8 @@ mod run {
     use crate::theme::{self, Theme};
     use crate::window::{self, Monitor, Window};
     use crate::{
-        admin, desktop, extras, handles, keys, popup, startup, store, tray, ui, update, watch,
+        admin, desktop, extras, handles, keys, mover, popup, startup, store, tray, ui, update,
+        watch,
     };
 
     /// something happened to another window: the event is in wparam, the window in lparam
@@ -364,6 +366,11 @@ mod run {
                     with(|app| app.on_swap(direction));
                 }
             }
+            keys::SWITCH => {
+                if let Some(direction) = keys::direction(value as u32) {
+                    with(|app| app.on_switch(direction));
+                }
+            }
             keys::CANCEL => {
                 with(App::on_cancel);
             }
@@ -413,8 +420,10 @@ mod run {
             TOP_WINDOW => {
                 let window = Window(value as isize);
                 if window.is_app() && window.is_topmost() != (lparam.0 == 1) {
-                    window.toggle_on_top();
-                    with(App::show_edges);
+                    with(|app| {
+                        app.run(window, move || window.toggle_on_top());
+                        app.show_edges();
+                    });
                 }
             }
             RECORDS => keys::leave_to(Window(value as isize)),
@@ -445,6 +454,9 @@ mod run {
             }
             handles::RESET => {
                 with(|app| app.on_reset(value));
+            }
+            mover::ANSWERED => {
+                with(|app| app.on_answer(Window(lparam.0)));
             }
             watch::PLACED => {
                 let window = Window(lparam.0);

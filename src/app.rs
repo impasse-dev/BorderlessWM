@@ -6,13 +6,14 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
+use crate::beside::{self, Seen};
 use crate::dynamic::{self, Change, Need};
 use crate::edit::{self, Line, Side};
 use crate::extras::{Extras, Wanted};
 use crate::frames::Frames;
 use crate::grab::Roles;
 use crate::handles::{self, Handles};
-use crate::mover::{Mover, To};
+use crate::mover::{Done, Mover, Movers, To};
 use crate::overlay::Overlay;
 use crate::panel::Panel;
 use crate::places::Places;
@@ -72,6 +73,10 @@ const IN_A_ROW: Duration = Duration::from_secs(3);
 const OPENING: Duration = Duration::from_secs(5);
 /// How often the border comes off again in that time, so that no app can keep this busy.
 const OPENING_TRIES: u32 = 20;
+/// how long this waits for an app to say how small its window gets, once until it answers
+const ANSWER: Duration = Duration::from_millis(30);
+/// how long this waits for windows that the user let go of, all together
+const ARRIVE: Duration = Duration::from_millis(100);
 /// Apps that do not answer keep the others waiting this long at most when this app quits.
 const QUIT_FOR: Duration = Duration::from_secs(4);
 /// How often it looks for them, in milliseconds. Less often, and the border of RuneLite can be seen.
@@ -195,6 +200,8 @@ struct Settling {
     mover: Option<Mover>,
     /// it loses its border on the way
     loses_border: bool,
+    /// something else is still to happen to it first
+    waits: bool,
     /// where the last look found it, if that was not its place
     last: Option<Rect>,
 }
@@ -327,6 +334,10 @@ pub struct App {
     /// Win+Down has just minimised it, so Win+Up brings it back
     lowered: Option<(Window, Instant)>,
     settling: Vec<Settling>,
+    /// does everything that waits for an app
+    movers: Movers,
+    /// the smallest sizes that apps said last
+    least: HashMap<Window, (i32, i32)>,
     drag: Option<Drag>,
     /// had their profile, so what the user does to them later stays
     met: HashSet<Window>,
@@ -431,6 +442,8 @@ impl App {
             growth: None,
             lowered: None,
             settling: Vec::new(),
+            movers: Movers::new(main),
+            least: HashMap::new(),
             drag: None,
             met: HashSet::new(),
             titled: HashSet::new(),
@@ -452,8 +465,8 @@ impl App {
                 continue;
             }
             // from before a crash
-            window.set_on_top(false);
-            window.set_see_through(false);
+            app.run(window, move || window.set_on_top(false));
+            app.see_through(window, false);
             if window.is_black() {
                 window.set_black(false);
             }
@@ -627,10 +640,12 @@ impl App {
                         let _ = self.toggle(window);
                     } else {
                         self.by_all.remove(&window);
-                        window.restore_border(false);
+                        self.run(window, move || {
+                            window.restore_border(false);
+                        });
                     }
                 }
-                window.set_on_top(false);
+                self.run(window, move || window.set_on_top(false));
                 self.dress(window);
             } else if before && !now {
                 log(&format!("{}: included again", about(window)));
@@ -691,6 +706,96 @@ impl App {
         self.overlay.set_title(Some(what));
         self.overlay.show_place(area, None, None);
         self.timer(FLASH_TIMER, Some(1500));
+    }
+
+    /// Does something to a window that waits for its app. If that takes too long, this goes on without it, and
+    /// it happens as soon as the app goes on.
+    pub fn run(&mut self, window: Window, act: impl FnOnce() + Send + 'static) {
+        self.ask(window, move || {
+            act();
+            Done::Nothing
+        });
+    }
+
+    /// The same, for something that the app has to say. None if that comes later, in on_answer.
+    fn ask(&mut self, window: Window, act: impl FnOnce() -> Done + Send + 'static) -> Option<Done> {
+        let was_late = self.movers.is_late(window);
+        let done = self.movers.run(window, act);
+        if done.is_none() && !was_late {
+            log(&format!("{}: does not answer", about(window)));
+        }
+        done
+    }
+
+    /// The app of this window goes on, and this has happened by now.
+    pub fn on_answer(&mut self, window: Window) {
+        for done in self.movers.take_done(window) {
+            if !window.exists() {
+                continue;
+            }
+            if done != Done::Nothing {
+                log(&format!("{}: later, {done:?}", about(window)));
+            }
+            match done {
+                Done::Stripped(place) => {
+                    // it was not known where it would be
+                    let is_left = self.refused.contains(&window);
+                    let place = self.stripped(window, place).filter(|_| is_left);
+                    if let Some(place) = place.filter(|_| !window.keeps_frame()) {
+                        self.bare.insert(window, place);
+                        self.show_borderless(window);
+                    }
+                }
+                Done::Bare => self.learn_frame(window),
+                Done::Restored(place) => self.restored(window, place),
+                Done::Back(true) => self.came_back(window),
+                Done::Framed(true) => self.framed_again(window),
+                Done::Least(size) => {
+                    let is_new = self.least.insert(window, size) != Some(size);
+                    let zoned = self.zoned.get(&window).filter(|_| is_new);
+                    let name = zoned.map(|zoned| zoned.monitor.clone());
+                    let mut monitors = window::monitors().into_iter();
+                    let monitor = monitors.find(|monitor| Some(&monitor.name) == name.as_ref());
+                    if let Some(monitor) = monitor.filter(|_| !self.is_busy()) {
+                        self.arrange(&monitor, &[]);
+                    }
+                }
+                Done::Nothing | Done::Back(false) | Done::Framed(false) => {}
+            }
+        }
+    }
+
+    fn see_through(&mut self, window: Window, on: bool) {
+        // an app that hangs is asked once, and not for every move of the mouse
+        if window.is_see_through() != on && !(on && self.movers.is_late(window)) {
+            self.run(window, move || window.set_see_through(on));
+        }
+    }
+
+    /// Shows it again if it is minimised, and makes it the active one.
+    fn bring_back(&mut self, window: Window) {
+        if window.is_minimized() {
+            self.run(window, move || window.unminimise());
+        }
+        window.activate();
+    }
+
+    /// The smallest size of the window. If its app does not answer, this is what it said last.
+    fn least(&mut self, window: Window) -> (i32, i32) {
+        if !self.movers.is_late(window) {
+            if let Some(least) = window.least(Some(ANSWER)) {
+                self.least.insert(window, least);
+                return least;
+            }
+            log(&format!(
+                "{}: does not say its smallest size",
+                about(window)
+            ));
+            self.movers.run_later(window, move || {
+                window.least(None).map_or(Done::Nothing, Done::Least)
+            });
+        }
+        self.least.get(&window).copied().unwrap_or_default()
     }
 
     fn find_zones(&mut self) {
@@ -960,12 +1065,14 @@ impl App {
     }
 
     /// The smallest size that a window in a zone can get, with what it took by itself.
-    fn need(&self, window: Window) -> Need {
+    fn need(&mut self, window: Window) -> Need {
+        let has_sizes = window.has_sizes() && self.zoned.contains_key(&window);
+        let least = has_sizes.then(|| self.least(window));
         let Some(zoned) = self.zoned.get(&window) else {
             return Need::default();
         };
-        let size = if window.has_sizes() {
-            let (least, wants) = (window.least(), zoned.wants.size);
+        let size = if let Some(least) = least {
+            let wants = zoned.wants.size;
             let floor = self.floors.get(&window);
             let floor = floor.filter(|floor| floor.said == (least, window.dpi()));
             let floor = floor.map_or((0, 0), |floor| floor.size);
@@ -1118,7 +1225,8 @@ impl App {
         let ready: Vec<Window> = ready.map(|(window, _)| *window).collect();
         for window in ready {
             // while it is held in its place it can still go back
-            if self.is_busy() || self.settling.iter().any(|s| s.window == window) {
+            let is_going = self.settling.iter().any(|s| s.window == window);
+            if self.is_busy() || is_going || self.movers.is_busy(window) {
                 self.resized.insert(window, now + LATER);
                 continue;
             }
@@ -1244,7 +1352,7 @@ impl App {
 
     /// A window stayed larger than it should be, twice. The next time it goes where it fits at once.
     fn learn_floor(&mut self, window: Window, place: Rect, now: Rect) {
-        let said = (window.least(), window.dpi());
+        let said = (self.least(window), window.dpi());
         let floor = self
             .floors
             .entry(window)
@@ -1450,7 +1558,7 @@ impl App {
         let Some(edge) = self.edges.get(index) else {
             return;
         };
-        let monitor = edge.monitor.clone();
+        let (monitor, count) = (edge.monitor.clone(), edge.windows.len());
         let Some(layout) = self.settings.layout(&monitor.name) else {
             return;
         };
@@ -1476,7 +1584,7 @@ impl App {
             let Some(part) = zones::around(&zones, chosen) else {
                 continue;
             };
-            let smallest = window.least();
+            let smallest = self.least(*window);
             let (start, end, from, to, smallest) = if side.upright {
                 (part.left, part.right, place.left, place.right, smallest.0)
             } else {
@@ -1496,13 +1604,14 @@ impl App {
         }
         log(&format!(
             "resize on {}: {side:?}, {} windows, {least} to {most}",
-            monitor.name,
-            edge.windows.len()
+            monitor.name, count
         ));
         // where it is now is where it starts from
         dynamic::forget_line(&mut offsets, &line);
         let outline = self.settings.outline;
         keys::set_outlines(outline);
+        let movers = windows.iter().map(|window| self.movers.mover(window.0));
+        let movers = movers.collect();
         self.resize = Some(Resize {
             grip: cursor - pixel(side.at, side.upright, monitor.area) - moved,
             start: Some(cursor),
@@ -1512,7 +1621,7 @@ impl App {
             line,
             zones,
             limits: (least, most),
-            movers: windows.iter().map(|window| Mover::new(window.0)).collect(),
+            movers,
             outline: outline.then(|| windows.iter().map(|window| window.2).collect()),
             windows,
             moved: false,
@@ -1610,8 +1719,9 @@ impl App {
         let Some(resize) = resize.filter(|resize| resize.moved) else {
             return;
         };
+        let until = Instant::now() + ARRIVE;
         for ((window, _, _), mover) in resize.windows.iter().zip(&resize.movers) {
-            mover.finish();
+            mover.finish(until);
             log(&format!("{}: {}", about(*window), mover.about()));
         }
         let (monitor, line) = (resize.monitor, resize.line);
@@ -1702,7 +1812,7 @@ impl App {
         self.settle(window, Some(place));
         let loses_border = self.bare.remove(&window).is_some();
         if let Some(settling) = self.settling.last_mut() {
-            let mover = Mover::new(window);
+            let mover = self.movers.mover(window);
             mover.go(if loses_border {
                 To::Borderless(place, self.settings.black_outline)
             } else {
@@ -1729,6 +1839,7 @@ impl App {
             tries: TRIES,
             mover: None,
             loses_border: false,
+            waits: false,
             last: None,
         });
         self.timer(SETTLE_TIMER, Some(30));
@@ -1742,7 +1853,8 @@ impl App {
         let mut insisted = Vec::new();
         self.settling.retain_mut(|settling| {
             let window = settling.window;
-            let late = if settling.mover.is_some() {
+            let is_busy = self.movers.is_busy(window);
+            let late = if settling.mover.is_some() || is_busy {
                 LATE
             } else {
                 Duration::ZERO
@@ -1751,7 +1863,7 @@ impl App {
                 return false;
             }
             if let Some(mover) = &settling.mover {
-                if !mover.is_idle() {
+                if !mover.is_idle() || is_busy {
                     return true;
                 }
                 log(&format!(
@@ -1767,8 +1879,21 @@ impl App {
                     bare.push(window);
                 }
             }
-            if window.keep_borderless() {
-                back.push(window);
+            if is_busy {
+                // its app does not answer
+                settling.waits = true;
+                return true;
+            }
+            if std::mem::take(&mut settling.waits) {
+                settling.until = Instant::now() + settling.hold;
+            }
+            if window.has_frame() {
+                let keep = move || Done::Back(window.keep_borderless());
+                match self.movers.run(window, keep) {
+                    Some(Done::Back(true)) => back.push(window),
+                    Some(_) => {}
+                    None => return true,
+                }
             }
             if let Some(place) = settling.outside {
                 if window.is_maximized() {
@@ -1776,7 +1901,10 @@ impl App {
                 }
                 if window.outside() != place {
                     log(&format!("{}: was {:?}", about(window), window.outside()));
-                    window.move_outside(place);
+                    self.movers.run(window, move || {
+                        window.move_outside(place);
+                        Done::Nothing
+                    });
                     settling.tries -= 1;
                 }
                 return settling.tries > 0;
@@ -1812,7 +1940,11 @@ impl App {
                         refused.push((window, place, now));
                     }
                 }
-                window.move_to(settling.place.unwrap_or(place));
+                let place = settling.place.unwrap_or(place);
+                self.movers.run(window, move || {
+                    window.move_to(place);
+                    Done::Nothing
+                });
                 settling.tries -= 1;
                 if is_held && is_same && settling.tries == 0 {
                     insisted.push(window);
@@ -1862,26 +1994,29 @@ impl App {
         self.floors.retain(|window, _| window.exists());
         self.corrected.retain(|window| window.exists());
         self.end_opening();
-        for window in self.met.clone() {
+        self.movers.forget_closed();
+        self.least.retain(|window, _| window.exists());
+        // the others are looked at when their app goes on
+        let mut met: Vec<Window> = self.met.iter().copied().collect();
+        met.retain(|window| !self.movers.is_busy(*window));
+        for window in met.clone() {
             self.look_at(window);
         }
-        for window in self.met.clone() {
+        for window in met.clone() {
             let is_held = self.settling.iter().any(|s| s.window == window);
-            if !is_held && !self.is_busy() && window.check_own_frame(self.settings.black_outline) {
-                log(&format!("{}: keeps its own title bar", about(window)));
-                self.tried.insert(window);
-                self.learn_frame(window);
-                // the change of its frame can move it
-                let place = self.zoned.get(&window).map(|zoned| zoned.place);
-                if let Some(place) = place {
-                    self.put(window, place);
+            if !is_held && !self.is_busy() && window.needs_frame() {
+                let black_outline = self.settings.black_outline;
+                let check = move || Done::Framed(window.check_own_frame(black_outline));
+                if self.ask(window, check) == Some(Done::Framed(true)) {
+                    self.framed_again(window);
                 }
             }
         }
-        for window in self.met.clone() {
+        met.retain(|window| !self.movers.is_busy(*window));
+        for window in met.clone() {
             self.look_if_filled(window);
         }
-        for window in self.met.clone() {
+        for window in met {
             // such as a browser that shows the title bar of Windows from now on
             if !self.corrected.contains(&window) && !self.is_busy() && window.stop_keeping() {
                 self.corrected.insert(window);
@@ -1892,6 +2027,18 @@ impl App {
         self.save_frames();
         // nothing tells either when a window behind the others closes
         self.adapt_if_still();
+    }
+
+    /// Its app leaves room for a frame since a moment ago, so it has that again.
+    fn framed_again(&mut self, window: Window) {
+        log(&format!("{}: keeps its own title bar", about(window)));
+        self.tried.insert(window);
+        self.learn_frame(window);
+        // the change of its frame can move it
+        let place = self.zoned.get(&window).map(|zoned| zoned.place);
+        if let Some(place) = place {
+            self.put(window, place);
+        }
     }
 
     fn save_frames(&mut self) {
@@ -1932,8 +2079,14 @@ impl App {
     /// Windows shows that the border is gone, for a window that did not move at the same time.
     fn show_borderless(&mut self, window: Window) {
         if let Some(place) = self.bare.remove(&window) {
-            window.show_borderless(place, self.settings.black_outline);
-            self.learn_frame(window);
+            let black_outline = self.settings.black_outline;
+            let show = move || {
+                window.show_borderless(place, black_outline);
+                Done::Bare
+            };
+            if self.ask(window, show).is_some() {
+                self.learn_frame(window);
+            }
         }
     }
 
@@ -1968,6 +2121,16 @@ impl App {
         }
     }
 
+    /// Takes the border off again, if its app put it back.
+    fn keep_borderless(&mut self, window: Window) {
+        if window.has_frame() {
+            let keep = move || Done::Back(window.keep_borderless());
+            if self.ask(window, keep) == Some(Done::Back(true)) {
+                self.came_back(window);
+            }
+        }
+    }
+
     /// Closely, for the ones that are known to put their border back.
     pub fn on_back_look(&mut self) {
         let is_due = |opening: &Opening| {
@@ -1979,8 +2142,8 @@ impl App {
             self.timer(BACK_TIMER, None);
         }
         for window in due {
-            if !window.is_minimized() && window.keep_borderless() {
-                self.came_back(window);
+            if !window.is_minimized() && !self.movers.is_busy(window) {
+                self.keep_borderless(window);
             }
         }
     }
@@ -2037,9 +2200,7 @@ impl App {
             log(&format!("{}: keeps its frame", about(window)));
         } else {
             log(&format!("{}: its frame was back", about(window)));
-            if window.keep_borderless() {
-                self.came_back(window);
-            }
+            self.keep_borderless(window);
         }
     }
 
@@ -2107,7 +2268,7 @@ impl App {
         if window.is_minimized() {
             // it can still be the active one, if there is no other
             if direction == Direction::Up && !grow {
-                window.bring_back();
+                self.bring_back(window);
             }
             return;
         }
@@ -2219,7 +2380,7 @@ impl App {
             }
         }
         // else it can end up behind another window in that zone
-        other.show_behind_active();
+        self.run(other, move || other.show_behind_active());
         if target.name == monitor.name {
             self.put_all(&monitor, [window, other].into_iter(), true);
         } else {
@@ -2247,7 +2408,7 @@ impl App {
         let lowered = self.lowered;
         self.forget_lowered();
         match lowered.filter(|(window, _)| window.exists() && window.is_minimized()) {
-            Some((window, _)) => window.bring_back(),
+            Some((window, _)) => self.bring_back(window),
             None => self.on_snap(Direction::Up, false),
         }
     }
@@ -2369,7 +2530,8 @@ impl App {
             } else {
                 self.held.remove(&window);
                 self.release(window);
-                window.move_between(from, to, false);
+                let (from, to) = (from.clone(), to.clone());
+                self.run(window, move || window.move_between(&from, &to, false));
             }
         }
         self.show_edges();
@@ -2396,8 +2558,39 @@ impl App {
                     settling.place = Some(*place);
                 }
             } else {
-                window.move_between(&from, &to, true);
+                self.run(window, move || window.move_between(&from, &to, true));
             }
+        }
+    }
+
+    /// The window beside the active one becomes the active one. Neither of them moves, so this is also for
+    /// excluded apps.
+    pub fn on_switch(&mut self, direction: Direction) {
+        self.forget_lowered();
+        let active = Window::to_leave();
+        let mut windows = Window::all();
+        windows
+            .retain(|window| Some(*window) == active || window.is_app() && !window.is_minimized());
+        let seen: Vec<Seen> = windows
+            .iter()
+            .map(|window| Seen {
+                place: window.place(),
+                hides: window.hides_others(),
+            })
+            .collect();
+        let found = match active {
+            Some(active) => beside::next(&seen, active.place(), direction),
+            // such as the desktop, which has nothing beside it
+            None => beside::first(&seen),
+        };
+        let next = found.map(|found| windows[found]);
+        log(&format!(
+            "{}: switch {direction:?}, to {}",
+            active.map_or("none".into(), about),
+            next.map_or("none".into(), about)
+        ));
+        if let Some(next) = next.filter(|next| Some(*next) != active) {
+            next.activate();
         }
     }
 
@@ -2486,20 +2679,19 @@ impl App {
         self.full.remove(&window);
         self.held.remove(&window);
         self.framed.remove(&window);
+        if !self.movers.wait(window) {
+            // what it is now is not what it will be
+            log(&format!(
+                "{}: does not answer, so its border stays as it is",
+                about(window)
+            ));
+            return Ok(());
+        }
         if window.is_borderless() {
-            let outside = window.restore_border(was_maximized);
-            if outside.is_some() {
-                self.settle(window, None);
-                if let Some(settling) = self.settling.last_mut() {
-                    settling.outside = outside;
-                }
+            let restore = move || Done::Restored(window.restore_border(was_maximized));
+            if let Some(Done::Restored(outside)) = self.ask(window, restore) {
+                self.restored(window, outside);
             }
-            self.refused.remove(&window);
-            self.color(window);
-            // which also made its corners round
-            self.squared.remove(&window);
-            self.square();
-            log(&format!("{}: border back", about(window)));
         } else {
             let Some(place) = self.strip(window, false) else {
                 log(&format!("{}: border stays", about(window)));
@@ -2514,6 +2706,24 @@ impl App {
         }
         ui::tell_window(self.main);
         Ok(())
+    }
+
+    /// The window has its border again.
+    fn restored(&mut self, window: Window, outside: Option<Rect>) {
+        // it can have gone somewhere else since
+        let is_settling = self.settling.iter().any(|s| s.window == window);
+        if outside.is_some() && !is_settling {
+            self.settle(window, None);
+            if let Some(settling) = self.settling.last_mut() {
+                settling.outside = outside;
+            }
+        }
+        self.refused.remove(&window);
+        self.color(window);
+        // which also made its corners round
+        self.squared.remove(&window);
+        self.square();
+        log(&format!("{}: border back", about(window)));
     }
 
     /// If the window covers the monitor, or is on its way there.
@@ -2636,7 +2846,7 @@ impl App {
         if is_settling || !is_there || self.screens_change {
             return;
         }
-        if self.is_busy() {
+        if self.is_busy() || self.movers.is_busy(window) {
             self.look_later(window, LATER);
             return;
         }
@@ -2704,7 +2914,7 @@ impl App {
             about(window)
         ));
         if is_maximized {
-            window.move_outside(place);
+            self.run(window, move || window.move_outside(place));
         } else {
             self.put(window, place);
         }
@@ -2789,7 +2999,10 @@ impl App {
             back: false,
         });
         if before.zones.is_empty() {
-            window.move_to(before.place);
+            let place = before.place;
+            self.run(window, move || {
+                window.move_to(place);
+            });
         }
         if !before.borderless {
             self.change_border(window, before.maximized)?;
@@ -2818,9 +3031,9 @@ impl App {
     /// From the app's own window, which stays in front.
     pub fn move_to_zone(&mut self, window: Window, monitor: &Monitor, zone: usize) {
         if window.is_minimized() {
-            window.bring_back();
+            self.bring_back(window);
         }
-        window.show_behind_active();
+        self.run(window, move || window.show_behind_active());
         self.growth = None;
         self.note_place(window, monitor, &[zone]);
         self.snap(window, monitor, vec![zone]);
@@ -2881,11 +3094,12 @@ impl App {
             return;
         };
         let profile = profile.clone();
+        drop(openers);
         if let Some(window) = self.open_window(&profile) {
             log(&format!("{}: its shortcut", about(window)));
             self.opened = None;
             if Window::active() != Some(window) || window.is_minimized() {
-                window.bring_back();
+                self.bring_back(window);
             }
             return;
         }
@@ -2983,16 +3197,35 @@ impl App {
     /// Either put or show_borderless has to follow, as Windows does not show it before that.
     fn remove_border(&mut self, window: Window, is_new: bool) -> Option<Rect> {
         let keeps_frame = self.keeps_frame(window);
-        let place = window.remove_border(keeps_frame, self.settings.black_outline);
-        if let Some(place) = place {
-            self.refused.remove(&window);
-            if !keeps_frame {
-                self.bare.insert(window, place);
-                if is_new {
-                    self.opens(window);
-                }
+        let black_outline = self.settings.black_outline;
+        // if its app does not answer, everything goes on as if its border went
+        let expected = window.place_without_border();
+        let remove = move || {
+            // asked for twice, while its app did not answer
+            if window.is_borderless() {
+                return Done::Stripped(window.place_without_border());
             }
+            Done::Stripped(window.remove_border(keeps_frame, black_outline))
+        };
+        let place = match self.ask(window, remove) {
+            Some(Done::Stripped(place)) => place,
+            _ => expected,
+        };
+        if let Some(place) = place.filter(|_| !keeps_frame) {
+            self.bare.insert(window, place);
+            if is_new {
+                self.opens(window);
+            }
+        }
+        self.stripped(window, place)
+    }
+
+    /// The border of this window went, or stayed.
+    fn stripped(&mut self, window: Window, place: Option<Rect>) -> Option<Rect> {
+        if place.is_some() {
+            self.refused.remove(&window);
         } else {
+            self.bare.remove(&window);
             self.tried.remove(&window);
             self.refused.insert(window);
         }
@@ -3063,7 +3296,7 @@ impl App {
         let trim = self.profile(window).map(|profile| profile.trim);
         if let Some(trim) = trim.filter(|trim| *trim != [0; 4]) {
             self.show_borderless(window);
-            window.set_trim(trim);
+            self.run(window, move || window.set_trim(trim));
         }
         Some(place)
     }
@@ -3093,9 +3326,14 @@ impl App {
         }
         let profile = self.profile(window);
         let has = |extra| profile.is_some_and(|profile| profile.has(extra));
-        let quiet = has(Extra::Mute);
-        window.set_trim(profile.map_or([0; 4], |profile| profile.trim));
-        window.set_menu(!has(Extra::NoMenu));
+        let (quiet, menu) = (has(Extra::Mute), !has(Extra::NoMenu));
+        let trim = profile.map_or([0; 4], |profile| profile.trim);
+        if window.has_other_trim(trim) {
+            self.run(window, move || window.set_trim(trim));
+        }
+        if window.has_other_menu(menu) {
+            self.run(window, move || window.set_menu(menu));
+        }
         self.quiet.retain(|quiet| quiet.0 != window);
         if let Some(app) = window.app().filter(|_| quiet) {
             self.quiet.push((window, app));
@@ -3174,7 +3412,7 @@ impl App {
         };
         self.titled.insert((window, profile.title.clone()));
         if profile.has(Extra::OnTop) {
-            window.set_on_top(true);
+            self.run(window, move || window.set_on_top(true));
         }
         log(&format!("{}: profile {profile:?}", about(window)));
         if profile.borderless && !window.is_borderless() {
@@ -3284,15 +3522,19 @@ impl App {
         let mut before = zoned.and_then(|zoned| zoned.before);
         self.release(window);
         if ours && window.is_maximized() {
-            window.leave_maximized();
+            self.run(window, move || window.leave_maximized());
             let now = window.place();
             place = resized_at(place, (now.width(), now.height()), cursor.x, cursor.y);
-            window.move_to(place);
+            self.run(window, move || {
+                window.move_to(place);
+            });
         }
         // Windows keeps the size during a drag of its own, so there it has to wait for the end
         if ours && let Some(size) = before.take() {
             place = resized_at(place, size, cursor.x, cursor.y);
-            window.move_to(place);
+            self.run(window, move || {
+                window.move_to(place);
+            });
         }
         self.growth = None;
         if ours {
@@ -3304,7 +3546,7 @@ impl App {
             edges: snaps && self.settings.edges && (ours || !window.docks()),
             before,
             grab: ours.then_some((cursor.x - place.left, cursor.y - place.top)),
-            mover: ours.then(|| Mover::new(window)),
+            mover: ours.then(|| self.movers.mover(window)),
             key: false,
             monitor: String::new(),
             first: Vec::new(),
@@ -3322,9 +3564,8 @@ impl App {
         self.show_drag();
         let shows = self.drag.is_some() && self.overlay.is_shown();
         keys::set_zones_show(shows);
-        if let Some(drag) = &self.drag {
-            drag.window
-                .set_see_through(shows && self.settings.see_through);
+        if let Some(window) = self.drag.as_ref().map(|drag| drag.window) {
+            self.see_through(window, shows && self.settings.see_through);
         }
     }
 
@@ -3475,13 +3716,14 @@ impl App {
         }
         self.growth = None;
         window.activate();
+        let least = self.least(window);
         self.sizing = Some(Sizing {
             window,
             from,
             cursor: (cursor.x, cursor.y),
             sides: zones::nearest_side(from, cursor.x, cursor.y),
-            least: window.least(),
-            mover: Mover::new(window),
+            least,
+            mover: self.movers.mover(window),
             outline: outline.then_some(from),
         });
         self.timer(SIZE_TIMER, Some(15));
@@ -3530,7 +3772,7 @@ impl App {
                         sizing.mover.go(To::Place(place));
                     }
                 }
-                sizing.mover.finish();
+                sizing.mover.finish(Instant::now() + ARRIVE);
                 let (window, moves) = (about(sizing.window), sizing.mover.about());
                 log(&format!("{window}: {moves}"));
             }
@@ -3544,9 +3786,9 @@ impl App {
         };
         keys::set_zones_show(false);
         self.overlay.set_title(None);
-        drag.window.set_see_through(false);
+        self.see_through(drag.window, false);
         if let Some(mover) = &drag.mover {
-            mover.finish();
+            mover.finish(Instant::now() + ARRIVE);
             log(&format!("{}: {}", about(drag.window), mover.about()));
         }
         log(&format!(
@@ -3592,15 +3834,22 @@ impl App {
             // at an edge Windows snaps it
             if zones::edge(&zones, monitor.full, cursor.x, cursor.y).is_none() {
                 let place = resized_at(drag.window.place(), size, cursor.x, cursor.y);
-                drag.window.move_to(place);
+                let window = drag.window;
+                self.run(window, move || {
+                    window.move_to(place);
+                });
             }
         }
     }
 
     pub fn quit(&mut self) {
         if let Some(drag) = self.drag.take() {
-            drag.window.set_see_through(false);
+            self.see_through(drag.window, false);
         }
+        self.resize = None;
+        self.sizing = None;
+        self.settling.clear();
+        self.movers.stop();
         self.extras.undo();
         for window in std::mem::take(&mut self.squared) {
             window.set_square(false);
@@ -3608,17 +3857,18 @@ impl App {
         for window in std::mem::take(&mut self.black) {
             window.set_black(false);
         }
-        self.settling.clear();
         self.save_frames();
         // An app that hangs would keep all others waiting, so it comes last. If it goes on hanging it keeps its
         // marks, and the next start of this app undoes them.
         let end = Instant::now() + QUIT_FOR;
         let mut windows = Window::all();
         windows.reverse();
-        windows.retain(|window| window.is_changed());
+        windows.retain(|window| window.is_changed() || self.movers.is_busy(*window));
         while !windows.is_empty() {
             let (ready, stuck): (Vec<Window>, Vec<Window>) =
-                windows.into_iter().partition(|window| window.answers());
+                windows.into_iter().partition(|window| {
+                    !self.movers.is_late(*window) && window.answers() && self.movers.wait(*window)
+                });
             for window in ready {
                 window.set_menu(true);
                 window.set_on_top(false);

@@ -73,10 +73,14 @@ pub enum Series {
     /// the active window over more zones
     Stretch,
     Layout,
+    /// the window beside the active one becomes the active one
+    Switch,
 }
 
 impl Series {
-    pub const ALL: [Self; 3] = [Self::Swap, Self::Stretch, Self::Layout];
+    pub const ALL: [Self; 4] = [Self::Swap, Self::Stretch, Self::Layout, Self::Switch];
+    /// With the arrow keys. If two have the same keys, the first one keeps them.
+    pub const ARROWS: [Self; 3] = [Self::Swap, Self::Stretch, Self::Switch];
 
     /// For the settings file.
     pub fn name(self) -> &'static str {
@@ -84,6 +88,7 @@ impl Series {
             Self::Swap => "swap windows",
             Self::Stretch => "stretch windows",
             Self::Layout => "change layout",
+            Self::Switch => "switch windows",
         }
     }
 
@@ -93,13 +98,14 @@ impl Series {
             Self::Swap => "Swap with the next zone",
             Self::Stretch => "Stretch over more zones",
             Self::Layout => "Change the layout",
+            Self::Switch => "Switch to the window beside it",
         }
     }
 
     /// What is pressed while the keys are held.
     pub fn end(self) -> &'static str {
         match self {
-            Self::Swap | Self::Stretch => "arrows",
+            Self::Swap | Self::Stretch | Self::Switch => "arrows",
             Self::Layout => "number",
         }
     }
@@ -107,18 +113,19 @@ impl Series {
     /// If it has the key with this code, also one of the numbers at the right of the keyboard.
     pub fn has(self, key: u32) -> bool {
         match self {
-            Self::Swap | Self::Stretch => matches!(key, 0x25..=0x28),
+            Self::Swap | Self::Stretch | Self::Switch => matches!(key, 0x25..=0x28),
             Self::Layout => matches!(key, 0x30..=0x39 | 0x60..=0x69),
         }
     }
 
     /// For everyone who has not chosen other keys.
     pub fn standard(self) -> Held {
-        use Modifier::{Alt, Ctrl, Win};
+        use Modifier::{Alt, Ctrl, Shift, Win};
         Held::of(match self {
             Self::Swap => &[Win, Alt],
             Self::Stretch => &[Win, Ctrl, Alt],
             Self::Layout => &[Win, Ctrl],
+            Self::Switch => &[Win, Ctrl, Shift],
         })
     }
 
