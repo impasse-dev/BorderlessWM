@@ -662,6 +662,7 @@ impl App {
         // while an app opens it can still be setting its own size, so only the border is held
         let is_free = is_new && !window.is_maximized();
         let Some(place) = self.remove_border(window) else {
+            log(&format!("{}: border stays", about(window)));
             return;
         };
         log(&format!("{}: borderless, as all are", about(window)));

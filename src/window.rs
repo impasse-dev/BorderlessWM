@@ -949,9 +949,6 @@ impl Window {
             );
         }
         let (style, ex_style) = (self.style(), self.ex_style());
-        if !self.set_style(style & !BORDER, ex_style & !EX_BORDER) {
-            return None;
-        }
         let store = |name, value: usize| {
             let value = HANDLE(std::ptr::without_provenance_mut(value));
             unsafe { SetPropW(window, name, Some(value)) }
@@ -966,7 +963,15 @@ impl Window {
             })
             .and_then(|()| store(STYLE, style as usize | STORED));
         if marked.is_err() {
+            self.unmark();
+            return None;
+        }
+        // A part of it can be back already, as Java adds the frame just after a window opens. That is
+        // not a failure: keep_borderless takes it off again, which needs the marks.
+        self.set_style(style & !BORDER, ex_style & !EX_BORDER);
+        if self.has_caption() {
             self.set_style(style, ex_style);
+            self.unmark();
             return None;
         }
         self.round(DWMWCP_DONOTROUND.0);
@@ -974,9 +979,20 @@ impl Window {
         Some(place)
     }
 
+    fn unmark(self) {
+        for name in [EX_STYLE, NORMAL, STYLE] {
+            let _ = unsafe { RemovePropW(self.hwnd(), name) };
+        }
+    }
+
     /// Some apps put their border back themselves.
     pub fn keep_borderless(self) {
         if self.has_frame() && !unsafe { IsHungAppWindow(self.hwnd()) }.as_bool() {
+            // the app can have added what the window did not have before, such as the frame to resize it
+            let known = unsafe { GetPropW(self.hwnd(), STYLE) }.0 as usize;
+            let known = known | (self.style() & BORDER) as usize;
+            let known = HANDLE(std::ptr::without_provenance_mut(known));
+            let _ = unsafe { SetPropW(self.hwnd(), STYLE, Some(known)) };
             self.set_style(self.style() & !BORDER, self.ex_style() & !EX_BORDER);
         }
     }
