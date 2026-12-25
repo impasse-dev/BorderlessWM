@@ -61,6 +61,8 @@ const BLACK: PCWSTR = w!("BorderlessZones_Black");
 const MENU: PCWSTR = w!("BorderlessZones_Menu");
 /// on a window that draws its own title bar, and has its frame back because it leaves room for that
 const FRAME: PCWSTR = w!("BorderlessZones_Frame");
+/// its outline is black
+const OUTLINE: PCWSTR = w!("BorderlessZones_Outline");
 /// on a window that was put on top of the others
 const ON_TOP: PCWSTR = w!("BorderlessZones_OnTop");
 /// For the next version of the app: what this one knows about the window, and its zones.
@@ -1084,10 +1086,7 @@ impl Window {
     /// Windows 11 there is no such choice. Gives if Windows did it.
     pub fn set_black(self, on: bool) -> bool {
         let window = self.hwnd();
-        let set = |part: DWMWINDOWATTRIBUTE, value: u32| {
-            let size = size_of::<u32>() as u32;
-            unsafe { DwmSetWindowAttribute(window, part, (&raw const value).cast(), size) }
-        };
+        let set = |part, value| self.set_look(part, value);
         // the buttons are light in the dark mode, which an app can also have by itself
         let mut dark = 0u32;
         if on {
@@ -1114,6 +1113,29 @@ impl Window {
         self.has(BLACK)
     }
 
+    /// The thin line that Windows 11 draws around a window with a frame, also if the rest of the frame
+    /// cannot be seen. In black, or in the colour of Windows again. Gives if Windows did it.
+    pub fn set_black_outline(self, on: bool) -> bool {
+        let color = if on {
+            let mark = HANDLE(std::ptr::without_provenance_mut(1));
+            let _ = unsafe { SetPropW(self.hwnd(), OUTLINE, Some(mark)) };
+            0
+        } else {
+            let _ = unsafe { RemovePropW(self.hwnd(), OUTLINE) };
+            DWMWA_COLOR_DEFAULT
+        };
+        self.set_look(DWMWA_BORDER_COLOR, color).is_ok()
+    }
+
+    pub fn has_black_outline(self) -> bool {
+        self.has(OUTLINE)
+    }
+
+    fn set_look(self, part: DWMWINDOWATTRIBUTE, value: u32) -> windows::core::Result<()> {
+        let size = size_of::<u32>() as u32;
+        unsafe { DwmSetWindowAttribute(self.hwnd(), part, (&raw const value).cast(), size) }
+    }
+
     /// Gives where Windows puts the window with its invisible border. That is known from before,
     /// as Windows itself is a moment late with it. None for a window that is maximized again, which is
     /// one that still has that size, or that is said to have been maximized.
@@ -1136,6 +1158,9 @@ impl Window {
         let (ex_style, style) = (take(EX_STYLE), take(STYLE));
         let normal = take(NORMAL);
         let _ = take(FRAME);
+        if self.has_black_outline() {
+            self.set_black_outline(false);
+        }
         // only the border, the rest can have changed since
         self.set_style(
             self.style() & !BORDER | style.unwrap_or(0) as u32 & BORDER,

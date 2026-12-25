@@ -1,5 +1,6 @@
 # Guide
 
+- [First steps](#first-steps)
 - [Shortcuts](#shortcuts)
 - [The tray menu](#the-tray-menu)
 - [Windows](#windows)
@@ -12,6 +13,20 @@
 - [Virtual desktops](#virtual-desktops)
 - [Conflicts with Windows](#conflicts-with-windows)
 - [When something is wrong](#when-something-is-wrong)
+
+## First steps
+
+![The introduction](images/introduction.png)
+
+The app shows this once, when it starts for the first time. **Show again** in Settings > General brings it back.
+
+1. **Choose a layout** on the Layouts page, or draw your own. It is a set of zones, which are the places for your windows.
+2. **Take the border off** a window with Win + B, or off all of them with Win + Ctrl + B.
+3. **Move the window** with Win + arrow keys, or hold Win and drag it with the middle mouse button.
+4. **Save a profile** on the Windows page, if an app should open like this every time.
+
+The app keeps running when you close its window. Click its icon next to the clock to open the window again, or right-click
+it and choose **Quit** to stop the app and put all borders back.
 
 ## Shortcuts
 
@@ -28,10 +43,14 @@
 | Win + down, in the lowest zone | Minimises the window. Win + up right after that brings it back |
 | Win + Alt + arrow keys | Swaps the window with the one in the next zone in that direction |
 | Win + Ctrl + Alt + arrow keys | Stretches the window over more zones |
-| Win + Ctrl + Alt + number | Changes the layout of the monitor with the mouse |
+| Win + Ctrl + number | Changes the layout of the monitor with the mouse |
 | Win + PgUp or PgDn | Goes through the windows in the same zone |
 
-The first seven and the one that swaps can be changed in Settings > Shortcuts, where you can also choose one that turns snapping on or off.
+You can choose other keys for most of these in Settings > Shortcuts, and also set one that turns snapping on or off. Only
+Win + arrow keys and Win + PgUp or PgDn are always the same.
+
+Up to version 0.32.3, Win + Ctrl + Alt + number changed the layout. To have that back, click **Change the layout** in
+Settings > Shortcuts, hold those keys and press a number.
 
 Win + M and Win + Q also work in excluded apps. Closing is the same as a click on the close button, so an app can still
 ask to save your work.
@@ -84,6 +103,10 @@ Dialogs and apps from the Microsoft Store keep their title bar. On Windows 11 it
 frame that an app keeps putting back. Apps that draw their own title bar keep its colours. Turn this off with
 Settings > Appearance > Black title bars.
 
+Browsers and other apps that draw their own title bar keep the frame of Windows, which cannot be seen, and fill their zone
+to the edges. Windows 11 still draws a thin line around such a window. To make that line black, choose **Black** in
+Settings > Appearance > Outline.
+
 ## Zones and layouts
 
 ![The Layouts page](images/layouts.png)
@@ -101,7 +124,7 @@ there is none, the window just moves there, and so does a window that is not in 
 - A **grid** fills the screen, and its zones share their edges. A **canvas** has zones of any size anywhere,
   also over each other. The smallest zone under the mouse wins, which can be changed in Settings > Snapping.
 - The number of a layout is its place: the first is 1 and the tenth is 0. Drag a layout to move it, or click
-  its number to choose another. Win + Ctrl + Alt + number changes to that layout.
+  its number to choose another. Win + Ctrl + number changes to that layout.
 - The bin next to the pencil deletes a layout, after you confirm it. Monitors that used it get the layout that
   takes its place. **New layout** can bring back the ones that the app came with. The last layout stays.
 - When the layout changes, windows go to the zone with the same number.
@@ -178,7 +201,8 @@ profile for an app that is not open. Excluded apps are at the bottom of the list
   cursor that the app has made itself stays. Alt + Tab lets the cursor out.
 - **Mute when it is not in front**: the sound is on again when the app is in front.
 - **Trim left, top, right and bottom**: cuts off a strip that the app draws itself, up to 500 pixels at each
-  side. It needs a borderless window.
+  side. It needs a borderless window. It does nothing for browsers and other apps that are made like them, such as
+  Discord, because those do not let Windows cut anything off.
 - **Remove the menu bar**: only menu bars of Windows itself, not ones that the app draws.
 - **Wait before changing it**: for apps that set their own size while they start, up to 60 seconds.
 
@@ -205,11 +229,12 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 
 ## Settings
 
-![The Appearance settings](images/settings.png)
+![The Snapping settings](images/settings.png)
 
 **General**
 
 - **Start with Windows**, for the user who turns it on.
+- **Introduction** shows the [first steps](#first-steps) again.
 - **Check for updates**, see [Updates](#updates).
 - **Advanced**
   - **Run as administrator** also changes apps that run as administrator. Windows asks each time the app
@@ -253,7 +278,7 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
   **Custom** you pick the colours of the zones, and the rest follows Windows.
 - **Numbers** shows the number of each zone.
 - **Gap between them** is the space between windows in zones, up to 64 pixels.
-- **Square corners in zones** and **Black title bars**, see [Windows](#windows).
+- **Square corners in zones**, **Black title bars** and **Outline**, see [Windows](#windows).
 - **Automatically hide the taskbar** is the setting of Windows itself. The app only changes it when you use the
   switch, and does not put it back when you quit or reset the settings.
 - **Only show the taskbar with the Start menu** (off at first): press the Windows key to see it. It also shows
@@ -264,8 +289,9 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 
 - The ones for the **active window** and the **global** ones can be changed or removed. Each needs Win, Ctrl or
   Alt.
-- **Swap with the next zone** always has the arrow keys. Click it, hold other keys and press an arrow key to change
-  them.
+- **Swap with the next zone** and **Stretch over more zones** always have the arrow keys, and **Change the layout** always
+  has the numbers. You choose what to hold with them: click the shortcut, hold the keys, and press an arrow key or a
+  number.
 - **All other shortcuts** lists the ones that are always the same.
 
 **Monitors and desktops** has the options for [several monitors](#several-monitors) and
@@ -278,8 +304,8 @@ and then once a day. It never downloads or installs one by itself. If there is a
 in it, with three buttons:
 
 - **Open the release page** opens the page in your browser, where you can download the zip.
-- **Later** closes the screen. **See what is new in …** in the panel next to the clock opens it again.
-- **Skip this version** also takes it out of that panel. You can still find it in Settings > General.
+- **Later** closes the screen. **See what is new in …** in the [tray menu](#the-tray-menu) opens it again.
+- **Skip this version** also takes it out of that menu. You can still find it in Settings > General.
 
 The screen opens by itself once for each version. It waits until you have not used the keyboard or mouse for ten
 seconds, nothing is fullscreen and the app's window is closed, and it leaves the keyboard with the app that you use.
@@ -309,9 +335,9 @@ You can also choose the first layout of a horizontal and of a vertical monitor.
 
 ## Virtual desktops
 
-Each desktop has its own layouts, which can be turned off in Settings > Monitors and desktops. Resizing windows together, going through windows and
-changing the layout only touch the desktop that you see. "Make all windows borderless" changes the windows of
-another desktop when you go there.
+Each desktop has its own layouts, which can be turned off in Settings > Monitors and desktops. Resizing windows
+together, going through windows and changing the layout only touch the desktop that you see. "Make all windows
+borderless" changes the windows of another desktop when you go there.
 
 ## Conflicts with Windows
 
@@ -328,6 +354,7 @@ These shortcuts do something else in Windows, going by
 | Win + Q | Opens the search | Change the shortcut in Settings > Shortcuts. Win + S opens the search too |
 | Win + arrow keys | Snap, maximise and minimise the window | Turn off **Snap windows to zones**. Excluded apps always keep them |
 | Win + Alt + up or down | Snaps the window to the upper or lower half | Change or remove **Swap with the next zone** in Settings > Shortcuts |
+| Win + Ctrl + number | Goes to the last window of the app at that place on the taskbar | Change or remove **Change the layout** in Settings > Shortcuts |
 
 The other shortcuts of the app are not in that list. If you choose your own, the app's shortcut goes before the one
 of Windows. While an app that runs as administrator is in front, the shortcuts are those of Windows, unless
@@ -349,6 +376,8 @@ These features overlap:
 - **An app is excluded by mistake.** Press Win + Shift + B in it, or click Excluded on the Windows page.
 - **A window is a bit larger than its zone.** Some apps have a smallest size, and do not go below it. With
   [dynamic zones](#dynamic-zones), the windows next to it make room if they can.
+- **Windows next to an app change their size by themselves.** The app needs more room than its zone has. Turn off
+  **Dynamic zones** in Settings > Snapping if you do not want that.
 - **Resizing is not smooth in one app.** Turn on **Only show an outline while resizing** in Settings > Mouse.
 - **A profile does nothing.** Try "Wait before changing it" under Fine tuning, because some apps set their own size
   while they start.

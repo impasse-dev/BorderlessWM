@@ -21,7 +21,7 @@ one that runs.
 | For | Windows functions |
 | --- | --- |
 | Borders | `SetWindowLongPtrW` takes the title bar and the frame out of the style of a window. The old style is kept on the window with `SetPropW`, so that a later start can put it back too. A window that leaves room for a frame even then, as browsers do, keeps the invisible frame of Windows, because it draws its own title bar |
-| Black title bars | `DwmSetWindowAttribute` |
+| Black title bars and outlines | `DwmSetWindowAttribute` |
 | Moving | `SetWindowPos`, from a thread for each window, so that a slow app does not hold up the others |
 | Shortcuts and dragging | `SetWindowsHookExW` with the low-level keyboard and mouse hooks. They run on their own thread and only post messages |
 | New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, four times a second, for apps that put their border back. For dynamic zones it hears about changes of place and size, but only from the apps of windows that are in zones |

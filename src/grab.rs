@@ -43,11 +43,6 @@ impl Held {
         Modifier::ALL.into_iter().filter(move |key| self.has(*key))
     }
 
-    /// Swaps windows with an arrow key, for everyone who has not chosen other keys.
-    pub fn standard_swap() -> Self {
-        Self::of(&[Modifier::Win, Modifier::Alt])
-    }
-
     /// For the settings file, such as "Win+Shift".
     pub fn parse(text: &str) -> Option<Self> {
         let mut held = Self::default();
@@ -63,24 +58,84 @@ impl Held {
         self.name().replace(' ', "")
     }
 
-    /// Why it cannot swap windows with an arrow key.
-    pub fn swap_problem(self) -> Option<&'static str> {
-        use Modifier::{Alt, Ctrl, Shift, Win};
-        if self == Self::of(&[Win]) {
-            Some("This one is for moving windows.")
-        } else if self == Self::of(&[Win, Ctrl, Alt]) {
-            Some("This one is for stretching windows.")
-        } else if self.is_empty() || self == Self::of(&[Shift]) {
-            Some("Hold Win, Ctrl or Alt with an arrow key.")
-        } else {
-            None
-        }
-    }
-
     /// Such as "Win + Shift".
     pub fn name(self) -> String {
         let names: Vec<_> = self.keys().map(Modifier::name).collect();
         names.join(" + ")
+    }
+}
+
+/// Shortcuts with all arrow keys or all numbers. The user chooses what is held with them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Series {
+    /// the active window and the one in the next zone
+    Swap,
+    /// the active window over more zones
+    Stretch,
+    Layout,
+}
+
+impl Series {
+    pub const ALL: [Self; 3] = [Self::Swap, Self::Stretch, Self::Layout];
+
+    /// For the settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Swap => "swap windows",
+            Self::Stretch => "stretch windows",
+            Self::Layout => "change layout",
+        }
+    }
+
+    /// For the user.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Swap => "Swap with the next zone",
+            Self::Stretch => "Stretch over more zones",
+            Self::Layout => "Change the layout",
+        }
+    }
+
+    /// What is pressed while the keys are held.
+    pub fn end(self) -> &'static str {
+        match self {
+            Self::Swap | Self::Stretch => "arrows",
+            Self::Layout => "number",
+        }
+    }
+
+    /// If it has the key with this code, also one of the numbers at the right of the keyboard.
+    pub fn has(self, key: u32) -> bool {
+        match self {
+            Self::Swap | Self::Stretch => matches!(key, 0x25..=0x28),
+            Self::Layout => matches!(key, 0x30..=0x39 | 0x60..=0x69),
+        }
+    }
+
+    /// For everyone who has not chosen other keys.
+    pub fn standard(self) -> Held {
+        use Modifier::{Alt, Ctrl, Win};
+        Held::of(match self {
+            Self::Swap => &[Win, Alt],
+            Self::Stretch => &[Win, Ctrl, Alt],
+            Self::Layout => &[Win, Ctrl],
+        })
+    }
+
+    /// Why these keys cannot be held for it.
+    pub fn problem(self, held: Held) -> Option<&'static str> {
+        let is_layout = self == Self::Layout;
+        if held.is_empty() || held == Held::of(&[Modifier::Shift]) {
+            Some(if is_layout {
+                "Hold Win, Ctrl or Alt with a number."
+            } else {
+                "Hold Win, Ctrl or Alt with an arrow key."
+            })
+        } else if !is_layout && held == Held::of(&[Modifier::Win]) {
+            Some("This one is for moving windows.")
+        } else {
+            None
+        }
     }
 }
 

@@ -13,7 +13,7 @@ const STEPS: [(&str, &str); 3] = [
     ("Download it", "Get the zip from the release page."),
     (
         "Quit this version",
-        "Click its icon next to the clock, and then Quit.",
+        "Right-click its icon next to the clock, and then click Quit.",
     ),
     (
         "Replace the file",
@@ -130,7 +130,7 @@ impl View {
                 .clicked();
             let wait = ui.button("Later");
             later = wait
-                .on_hover_text("It stays in the panel next to the clock")
+                .on_hover_text("It stays in the menu of the icon next to the clock")
                 .clicked();
             opens = ui.add(primary("Open the release page")).clicked();
         });
