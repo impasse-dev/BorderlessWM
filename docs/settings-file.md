@@ -83,8 +83,9 @@ the edge between two windows.
 | `shortcut exclude` | `Win+Shift+B` |
 | `shortcut open` | ``Win+Shift+` `` |
 | `shortcut snapping` | none |
+| `swap windows` | `Win+Alt`, always with the arrow keys. `off` turns it off |
 
-An empty value removes a shortcut. It needs `Win`, `Ctrl` or `Alt`, and one other key.
+An empty value removes a shortcut, except for the one that swaps. It needs `Win`, `Ctrl` or `Alt`, and one other key.
 
 ## Apps
 

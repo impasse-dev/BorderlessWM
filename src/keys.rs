@@ -25,6 +25,8 @@ pub const ACTION: u32 = WM_APP + 1;
 pub const SNAP: u32 = WM_APP + 2;
 pub const GROW: u32 = WM_APP + 3;
 pub const LAYOUT: u32 = WM_APP + 4;
+/// the key is in wparam
+pub const SWAP: u32 = WM_APP + 15;
 pub const CYCLE: u32 = WM_APP + 6;
 /// the value is 1 for the next monitor, 0 for the one before
 pub const ROTATE: u32 = WM_APP + 10;
@@ -64,6 +66,8 @@ static MAIN: AtomicIsize = AtomicIsize::new(0);
 static SHORTCUTS: [AtomicU32; Action::ALL.len()] = [const { AtomicU32::new(0) }; _];
 /// those that open an app
 static APPS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// the keys that swap windows with an arrow key, as their marks, or 0 when it is off
+static SWAPS: AtomicU32 = AtomicU32::new(0);
 static SNAPPING: AtomicBool = AtomicBool::new(false);
 static ONLY_BORDERLESS: AtomicBool = AtomicBool::new(false);
 /// apps that are never moved
@@ -121,6 +125,7 @@ pub fn apply(settings: &Settings) {
         let keys = settings.openers().filter_map(|(_, profile)| profile.keys);
         *apps = keys.map(code_of).collect();
     }
+    SWAPS.store(settings.swap.map_or(0, marks), Relaxed);
     SNAPPING.store(settings.snapping, Relaxed);
     ONLY_BORDERLESS.store(settings.only_borderless, Relaxed);
     for (to, grab) in GRABS.iter().zip([settings.drag, settings.size]) {
@@ -147,9 +152,12 @@ pub fn code_of(keys: Keys) -> u32 {
     keys.key | held.sum::<u32>()
 }
 
+fn marks(held: Held) -> u32 {
+    held.keys().map(mark).sum()
+}
+
 fn written(grab: Grab) -> u32 {
-    let keys: u32 = grab.held.keys().map(mark).sum();
-    keys | (grab.button as u32 + 1)
+    marks(grab.held) | (grab.button as u32 + 1)
 }
 
 /// For as long as this window is in front, the shortcuts with the mouse are left to it.
@@ -291,7 +299,8 @@ fn wanted(key: &KBDLLHOOKSTRUCT) -> Option<(u32, usize)> {
         return Some((APP, (code | held) as usize));
     }
     let arrow = direction(code).is_some();
-    if arrow && (held == WIN || held == WIN | CTRL | ALT) {
+    let swaps = held != 0 && held == SWAPS.load(Relaxed);
+    if arrow && (held == WIN || held == WIN | CTRL | ALT || swaps) {
         // the window that is active now can be the desktop, or of an excluded app
         let up = VIRTUAL_KEY(code as u16) == VK_UP;
         if up && held == WIN && SNAPPING.load(Relaxed) && is_lowered() {
@@ -302,7 +311,11 @@ fn wanted(key: &KBDLLHOOKSTRUCT) -> Option<(u32, usize)> {
             && window.is_app()
             && (window.is_borderless() || !ONLY_BORDERLESS.load(Relaxed))
             && !is_never(window);
-        let message = if held == WIN { SNAP } else { GROW };
+        let message = match held {
+            WIN => SNAP,
+            _ if swaps => SWAP,
+            _ => GROW,
+        };
         return ours.then_some((message, code as usize));
     }
     match (held, digit) {

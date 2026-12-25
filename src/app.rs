@@ -1778,7 +1778,7 @@ impl App {
         } else if let Some((monitor, zone)) = self
             .settings
             .across
-            .then(|| self.next_across(window, &monitor, &current, direction))
+            .then(|| self.next_across(window, &monitor, &current, direction, true))
             .flatten()
         {
             self.note_place(window, &monitor, &[zone]);
@@ -1789,6 +1789,78 @@ impl App {
             self.note_place(window, &monitor, &[zone]);
             self.snap(window, &monitor, vec![zone]);
         }
+    }
+
+    /// The active window trades places with the one in the next zone. Without one there it just moves.
+    pub fn on_swap(&mut self, direction: Direction) {
+        let Some(window) = Window::active().filter(|window| window.is_app()) else {
+            return;
+        };
+        let Some(monitor) = window.monitor().filter(|_| !window.is_minimized()) else {
+            return;
+        };
+        self.forget_lowered();
+        let zones = self.zones(&monitor);
+        let mut current = self.current(window, &monitor);
+        current.retain(|zone| *zone < zones.len());
+        // a free zone is no better than the nearest one here
+        let across = self
+            .settings
+            .across
+            .then(|| self.next_across(window, &monitor, &current, direction, false))
+            .flatten();
+        let next = across.or_else(|| {
+            let place = window.place();
+            let zone = zones::next(&zones, monitor.area, place, &current, &[], direction)?;
+            Some((monitor.clone(), zone))
+        });
+        let Some((target, zone)) = next else {
+            return;
+        };
+        // it starts again on the other side, which can be where it is
+        if target.name == monitor.name && current.contains(&zone) {
+            return;
+        }
+        self.growth = None;
+        // a window outside of the zones has no place to give
+        let other = self
+            .topmost_in(&target, zone, window)
+            .filter(|_| !current.is_empty());
+        log(&format!(
+            "{}: swap {direction:?}, zones {current:?} to {zone} on {}, with {}",
+            about(window),
+            target.name,
+            other.map_or("none".into(), about)
+        ));
+        let Some(other) = other else {
+            self.note_place(window, &target, &[zone]);
+            self.snap(window, &target, vec![zone]);
+            return;
+        };
+        let theirs = self.current(other, &target);
+        for (window, monitor, zones) in [(window, &target, &theirs), (other, &monitor, &current)] {
+            self.note_place(window, monitor, zones);
+            if let Some(zoned) = self.zoned.get_mut(&window) {
+                zoned.monitor.clone_from(&monitor.name);
+                zoned.zones.clone_from(zones);
+            }
+        }
+        // else it can end up behind another window in that zone
+        other.show_behind_active();
+        if target.name == monitor.name {
+            self.put_all(&monitor, [window, other].into_iter(), true);
+        } else {
+            self.put_all(&target, [window].into_iter(), true);
+            self.put_all(&monitor, [other].into_iter(), true);
+        }
+    }
+
+    /// The highest of the other windows in this zone.
+    fn topmost_in(&self, monitor: &Monitor, zone: usize, but: Window) -> Option<Window> {
+        let windows = self.snapped_on(monitor).into_iter();
+        let there = windows.filter(|(window, zones)| *window != but && zones.contains(&zone));
+        let there: Vec<Window> = there.map(|window| window.0).collect();
+        Window::highest(&there)
     }
 
     pub fn forget_lowered(&mut self) {
@@ -1843,20 +1915,28 @@ impl App {
         here: &Monitor,
         current: &[usize],
         direction: Direction,
+        free_first: bool,
     ) -> Option<(Monitor, usize)> {
         let monitors = window::monitors();
         if monitors.len() < 2 {
             return None;
         }
         let place = window.place();
-        let taken = self.taken(window, here);
+        let taken_on = |monitor: &Monitor| {
+            if free_first {
+                self.taken(window, monitor)
+            } else {
+                Vec::new()
+            }
+        };
+        let taken = taken_on(here);
         let zones = self.zones(here);
         if let Some(zone) = zones::step(&zones, place, current, &taken, direction) {
             return Some((here.clone(), zone));
         }
         // each with its monitor, its number there, and if it is taken
         let zones_of = |monitor: &Monitor| {
-            let taken = self.taken(window, monitor);
+            let taken = taken_on(monitor);
             let zones = self.zones(monitor).into_iter().enumerate();
             let zones: Vec<(Monitor, usize, Rect, bool)> = zones
                 .map(|(number, zone)| (monitor.clone(), number, zone, taken.contains(&number)))

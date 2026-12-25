@@ -26,11 +26,12 @@
 | Win + Shift + ` | Opens the app's window |
 | Win + arrow keys | Moves the window to the next zone in that direction |
 | Win + down, in the lowest zone | Minimises the window. Win + up right after that brings it back |
+| Win + Alt + arrow keys | Swaps the window with the one in the next zone in that direction |
 | Win + Ctrl + Alt + arrow keys | Stretches the window over more zones |
 | Win + Ctrl + Alt + number | Changes the layout of the monitor with the mouse |
 | Win + PgUp or PgDn | Goes through the windows in the same zone |
 
-The first seven can be changed in Settings > Shortcuts, where you can also choose one that turns snapping on or off.
+The first seven and the one that swaps can be changed in Settings > Shortcuts, where you can also choose one that turns snapping on or off.
 
 Win + M and Win + Q also work in excluded apps. Closing is the same as a click on the close button, so an app can still
 ask to save your work.
@@ -91,6 +92,10 @@ Win + arrow keys move the active window to the next zone in that direction, and 
 stretch it over more zones. If two zones are next to the window on that side, such as two above each other next to
 a high one, it goes to the one without a window. A zone that is straight ahead is always the one, also with a window
 in it.
+
+Win + Alt + arrow keys swap the active window with the one in the next zone. Each gets the place and the size of the
+other, and the active window stays the active one. If there are several windows in that zone, it is the one on top. If
+there is none, the window just moves there, and so does a window that is not in a zone yet.
 
 - Click a layout to use it, or its pencil to edit it over the whole screen.
 - A **grid** fills the screen, and its zones share their edges. A **canvas** has zones of any size anywhere,
@@ -259,6 +264,8 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 
 - The ones for the **active window** and the **global** ones can be changed or removed. Each needs Win, Ctrl or
   Alt.
+- **Swap with the next zone** always has the arrow keys. Click it, hold other keys and press an arrow key to change
+  them.
 - **All other shortcuts** lists the ones that are always the same.
 
 **Monitors and desktops** has the options for [several monitors](#several-monitors) and
@@ -320,6 +327,7 @@ These shortcuts do something else in Windows, going by
 | Win + M | Minimises all windows | Change the shortcut in Settings > Shortcuts. Win + D shows the desktop |
 | Win + Q | Opens the search | Change the shortcut in Settings > Shortcuts. Win + S opens the search too |
 | Win + arrow keys | Snap, maximise and minimise the window | Turn off **Snap windows to zones**. Excluded apps always keep them |
+| Win + Alt + up or down | Snaps the window to the upper or lower half | Change or remove **Swap with the next zone** in Settings > Shortcuts |
 
 The other shortcuts of the app are not in that list. If you choose your own, the app's shortcut goes before the one
 of Windows. While an app that runs as administrator is in front, the shortcuts are those of Windows, unless

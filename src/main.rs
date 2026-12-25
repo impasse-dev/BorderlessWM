@@ -353,6 +353,11 @@ mod run {
                     with(|app| app.on_snap(direction, message == keys::GROW));
                 }
             }
+            keys::SWAP => {
+                if let Some(direction) = keys::direction(value as u32) {
+                    with(|app| app.on_swap(direction));
+                }
+            }
             keys::CANCEL => {
                 with(App::on_cancel);
             }
