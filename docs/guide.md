@@ -299,7 +299,7 @@ Good to know:
   - **Run as administrator** also changes apps that run as administrator. Windows asks each time the app
     starts. If you say no, it runs without.
   - **Settings folder** opens the folder with the app and [its files](settings-file.md).
-  - **Reset settings** keeps your layouts, profiles and excluded apps.
+  - **Reset settings** keeps your layouts, profiles, setups and excluded apps.
 
 **Snapping**
 
@@ -373,7 +373,7 @@ The screen opens by itself once for each version. It waits until you have not us
 seconds, nothing is fullscreen and the app's window is closed, and it leaves the keyboard with the app that you use.
 
 To put in a new version, quit BorderlessWM, put the new `BorderlessWM.exe` in the place of the old one, and open it.
-Your settings, layouts and profiles stay, because they are in other files in that folder.
+Your settings, layouts, profiles and setups stay, because they are in other files in that folder.
 
 Turn off **Check for updates** in Settings > General if the app should never go online. GitHub sees your internet
 address, as every website does. The app sends its name and nothing else: not its version, and nothing about you or your

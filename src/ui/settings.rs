@@ -494,13 +494,14 @@ impl View {
                 let _ = Command::new("explorer").raw_arg(folder).spawn();
             }
         });
-        let about = "Keeps your layouts and profiles";
+        let about = "Keeps your layouts, profiles and setups";
         item(ui, "Reset settings", about, |ui| {
             if ui.button("Reset").clicked() {
                 *settings = Settings {
                     layouts: settings.layouts.clone(),
                     names: settings.names.clone(),
                     profiles: settings.profiles.clone(),
+                    setups: settings.setups.clone(),
                     bordered: settings.bordered.clone(),
                     never: settings.never.clone(),
                     monitors: settings.monitors.clone(),
