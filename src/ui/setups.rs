@@ -148,7 +148,7 @@ impl View {
             return;
         };
         let frame = Frame::popup(ui.style()).inner_margin(22);
-        let modal = Modal::new(Id::new("save open windows")).frame(frame);
+        let modal = Modal::new(Id::new("new setup")).frame(frame);
         let (mut save, mut cancel) = (false, false);
         let listed: Vec<(Window, String, String, String)> = self
             .can_save()
@@ -158,8 +158,9 @@ impl View {
         let is_in = |saving: &Saving, window: &Window| !saving.without.contains(window);
         let shown = modal.show(ui.ctx(), |ui| {
             ui.set_width(400.0);
-            ui.label(RichText::new("Save open windows").strong().size(20.0));
-            let about = "One shortcut then opens these apps, or moves them if they are open.";
+            ui.label(RichText::new("New setup").strong().size(20.0));
+            let about =
+                "Saves the open windows and their places. One shortcut then brings them all back.";
             ui.label(RichText::new(about).color(DIM));
             ui.add_space(4.0);
             ui.label("Name");
@@ -177,7 +178,8 @@ impl View {
             }
             ui.add_space(4.0);
             if listed.is_empty() {
-                let about = "No windows are open. Minimised and excluded ones cannot be saved.";
+                let about =
+                    "No windows are open. Minimised and excluded ones cannot be in a setup.";
                 ui.label(RichText::new(about).color(DIM));
             }
             ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
@@ -536,11 +538,11 @@ impl View {
     pub fn below_profiles(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 8.0;
         let size = vec2(ui.available_width(), 36.0);
-        if ui.add_sized(size, Button::new("Add an app")).clicked() {
+        if ui.add_sized(size, Button::new("New profile")).clicked() {
             self.adding = Some(String::new());
         }
-        let save = ui.add_sized(size, Button::new("Save open windows"));
-        let about = "As a setup, which one shortcut opens or moves";
+        let save = ui.add_sized(size, Button::new("New setup"));
+        let about = "Saves the open windows, which one shortcut then brings back";
         if save.on_hover_text(about).clicked() {
             self.save_open();
         }

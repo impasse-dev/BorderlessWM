@@ -104,7 +104,10 @@ This page lists what is open. Pick a window, then:
   **Bookmark zone** in the zone of the window, or click that zone again.
 - **Advanced options** are saved in the profile too, see [Profiles](#profiles).
 
-**Make all windows borderless**, or Win + Ctrl + B, takes the border off every window, also of ones that open
+Right-click a window in the list for a menu with the same four buttons, and **Save as profile**. If the app has a profile,
+that is **Edit profile**.
+
+**All windows borderless**, or Win + Ctrl + B, takes the border off every window, also of ones that open
 later. Turning it off gives the borders back, except to windows that you made borderless yourself or with a
 profile. If you give one window its border back while this is on, its app keeps it from then on.
 
@@ -204,12 +207,20 @@ Settings > Mouse always shows which keys these are.
 
 ![The Profiles page](images/profiles.png)
 
-A profile is what happens when an app opens. The window can open **anywhere**, in a **zone**, at an **exact
-size**, **fullscreen**, or be **excluded**. It can also be borderless and always on top. **Add an app** makes a
-profile for an app that is not open.
+A profile is what happens when an app opens. It has the same options as the [Windows](#windows) page:
+
+- Click a zone to bookmark it, and the app opens there. Click it again, and the app opens anywhere.
+- **Borderless**, **Fullscreen** and **Always on top** are how it opens. **Exclude** leaves the app alone, until you click
+  it again.
+- **Advanced options** has the rest.
+
+**New profile** makes one for an app, which does not have to be open.
 
 The list also has your [setups](#setups), which are at the top. Click **Excluded** at the bottom to see the excluded apps.
 
+These are the advanced options:
+
+- **Exact size**: opens at this place and size, in place of a zone. It is only on the Profiles page.
 - **Title contains**: only for windows with these words in the title. It is looked at again when the title
   changes, and it goes before a profile of the same app without a title.
 - **If it has several windows**: all in the same place, each in the next free zone, or only the first.
@@ -251,7 +262,7 @@ A setup is a few windows with their places, such as a game, a chat and a browser
 closed and puts every window in its place.
 
 1. Put your windows where you want them.
-2. On the Profiles page, click **Save open windows**. Take out the windows that do not belong, and give it a name.
+2. On the Profiles page, click **New setup**. Take out the windows that do not belong, and give it a name.
 3. Click **None** next to **Shortcut to start it**, and press the keys. One that is in use is refused.
 
 You can also start it with **Start** on its page, or from the [tray menu](#the-tray-menu).
@@ -398,7 +409,7 @@ You can also choose the first layout of a horizontal and of a vertical monitor.
 ## Virtual desktops
 
 Each desktop has its own layouts, which can be turned off in Settings > Monitors and desktops. Resizing windows
-together, going through windows and changing the layout only touch the desktop that you see. "Make all windows
+together, going through windows and changing the layout only touch the desktop that you see. "All windows
 borderless" changes the windows of another desktop when you go there.
 
 ## Conflicts with Windows
@@ -437,13 +448,13 @@ These features overlap:
   General > Advanced.
 - **An app does not move, or keeps its border for a while.** It is frozen or busy. BorderlessWM goes on with all other
   windows, and the app follows as soon as it answers again.
-- **An app is excluded by mistake.** Press Win + Shift + B in it, or click Excluded on the Windows page.
+- **An app is excluded by mistake.** Press Win + Shift + B in it, or click **Exclude** on the Windows page.
 - **A window is a bit larger than its zone.** Some apps have a smallest size, and do not go below it. With
   [dynamic zones](#dynamic-zones), the windows next to it make room if they can.
 - **Windows next to an app change their size by themselves.** The app needs more room than its zone has. Turn off
   **Dynamic zones** in Settings > Snapping if you do not want that.
 - **Resizing is not smooth in one app.** Turn on **Only show an outline while resizing** in Settings > Mouse.
-- **A profile does nothing.** Try "Wait before changing it" under Fine tuning, because some apps set their own size
+- **A profile does nothing.** Try "Wait before changing it" under Advanced options, because some apps set their own size
   while they start.
 - **The shortcut of an app does nothing, or opens something else.** Open the app once in the way that you usually do, or
   choose the right file at **What it opens** in its profile.

@@ -140,11 +140,9 @@ struct View {
     selected: Option<Window>,
     /// the profile that is open
     entry: Option<Entry>,
-    /// the parts of a profile that are open
-    folds: [bool; 3],
     /// the excluded apps show in the list
     excluded: bool,
-    /// if the advanced options of a window are open
+    /// if the advanced options of a window or a profile are open
     advanced: bool,
     /// options of windows that are not saved in a profile yet
     drafts: HashMap<Window, apps::Draft>,
@@ -498,7 +496,6 @@ impl View {
             new_layout: None,
             selected: None,
             entry: None,
-            folds: [false; 3],
             excluded: false,
             advanced: false,
             drafts: HashMap::new(),

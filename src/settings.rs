@@ -113,12 +113,12 @@ impl Action {
     /// For the user.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Border => "Borderless on or off",
+            Self::Border => "Borderless",
             Self::Fill => "Fullscreen",
-            Self::Snapping => "Snapping on or off",
+            Self::Snapping => "Snap windows to zones",
             Self::Open => "Open BorderlessWM",
-            Self::Exclude => "Exclude or include its app",
-            Self::All => "All windows borderless on or off",
+            Self::Exclude => "Exclude",
+            Self::All => "All windows borderless",
             Self::Minimise => "Minimise",
             Self::Close => "Close",
         }
