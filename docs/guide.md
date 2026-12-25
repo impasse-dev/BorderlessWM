@@ -179,6 +179,7 @@ profile for an app that is not open. Excluded apps are at the bottom of the list
 - **Mute when it is not in front**: the sound is on again when the app is in front.
 - **Trim left, top, right and bottom**: cuts off a strip that the app draws itself, up to 500 pixels at each
   side. It needs a borderless window.
+  An even frame that an app draws where its border was goes away by itself.
 - **Remove the menu bar**: only menu bars of Windows itself, not ones that the app draws.
 - **Wait before changing it**: for apps that set their own size while they start, up to 60 seconds.
 

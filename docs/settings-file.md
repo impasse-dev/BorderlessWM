@@ -42,6 +42,7 @@ titles.
 | `follow layout` | `on` | Windows go along when the layout changes |
 | `dynamic zones` | `on` | The zones next to a window get smaller when it needs more room. Not for a canvas |
 | `size from before` | `off` | For a window that leaves its zone |
+| `cut off own frames` | `on` | The frame that some apps draw where their border was. Not in the app's window |
 | `grab and move` | `Win+Middle` | Keys and a mouse button, or `off`. The buttons are `Left`, `Middle`, `Right`, `Mouse4` and `Mouse5` |
 | `resize with the mouse` | `off` | The same, for resizing |
 | `outline while resizing` | `off` | Windows get their new size when you let go of the mouse |

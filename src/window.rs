@@ -16,10 +16,11 @@ use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateRectRgn, DIB_RGB_COLORS, DeleteObject,
-    EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, GetObjectW, HBITMAP, HDC, HMONITOR,
-    MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromPoint, MonitorFromWindow, RDW_ALLCHILDREN,
-    RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow, ReleaseDC, SetWindowRgn,
+    BITMAP, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateRectRgn, DIB_RGB_COLORS,
+    DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, GetObjectW,
+    GetWindowRgnBox, HBITMAP, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
+    MonitorFromPoint, MonitorFromWindow, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
+    RedrawWindow, ReleaseDC, SetWindowRgn,
 };
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
@@ -620,14 +621,43 @@ impl Window {
         }
     }
 
-    fn trim(self) -> [i32; 4] {
+    pub fn trim(self) -> [i32; 4] {
         let trim = unsafe { GetPropW(self.hwnd(), TRIM) }.0 as usize;
         [0, 16, 32, 48].map(|at| (trim >> at & 0xFFFF) as i32)
     }
 
+    /// The frame that an app still keeps free around its content after its border is off, and that Windows
+    /// fills with one colour: left, top, right and bottom. Apps made with Electron do this.
+    pub fn own_frame(self) -> [i32; 4] {
+        let window = self.hwnd();
+        let bars = WS_HSCROLL.0 | WS_VSCROLL.0;
+        if !self.is_borderless()
+            || self.is_minimized()
+            || self.style() & (BORDER | bars) != 0
+            || !unsafe { GetMenu(window) }.is_invalid()
+        {
+            return [0; 4];
+        }
+        let (mut inside, mut corner) = (RECT::default(), POINT::default());
+        let found = unsafe {
+            GetClientRect(window, &mut inside).is_ok()
+                && ClientToScreen(window, &mut corner).as_bool()
+        };
+        let outside = self.outside();
+        let (left, top) = (corner.x - outside.left, corner.y - outside.top);
+        zones::frame_of([
+            left,
+            top,
+            outside.width() - left - inside.right,
+            outside.height() - top - inside.bottom,
+        ])
+        .filter(|_| found)
+        .unwrap_or_default()
+    }
+
     /// Cuts off the sides of a window without a border. What is left keeps its place, so the
-    /// window itself gets larger.
-    pub fn set_trim(self, trim: [i32; 4]) {
+    /// window itself gets larger. Or it stays as it is, if the app has just given it that size.
+    pub fn set_trim(self, trim: [i32; 4], keeps_place: bool) {
         if !self.is_borderless() || self.is_minimized() || trim == self.trim() {
             return;
         }
@@ -641,8 +671,33 @@ impl Window {
                 return;
             }
         }
-        self.move_to(place);
+        if keeps_place {
+            self.move_to(place);
+        }
         self.cut();
+    }
+
+    /// Windows and the app itself can change the size or the part that shows.
+    pub fn keep_cut(self) {
+        let [left, top, right, bottom] = self.trim();
+        if [left, top, right, bottom] == [0; 4] || self.is_minimized() {
+            return;
+        }
+        let window = self.hwnd();
+        let mut shown = RECT::default();
+        let is_cut = unsafe { GetWindowRgnBox(window, &mut shown) }.0 != 0;
+        if self.is_maximized() {
+            // then all of it shows
+            if is_cut {
+                let _ = unsafe { SetWindowRgn(window, None, true) };
+            }
+            return;
+        }
+        let now = self.outside();
+        let wanted = Rect::new(left, top, now.width() - right, now.height() - bottom);
+        if !is_cut || rect(shown) != wanted {
+            self.cut();
+        }
     }
 
     /// Windows does not change the part that shows when the size changes.
