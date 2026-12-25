@@ -39,6 +39,7 @@ opens.
 | **Win + Q** | Close the active window |
 | **Win + arrow keys** | Move the window to the next zone. Down minimises it from the lowest one |
 | **Win + Alt + arrow keys** | Swap the window with the one in the next zone |
+| **Win + Ctrl + Shift + arrow keys** | Switch to the window beside the active one |
 | **Win + Ctrl + number** | Change the layout |
 | **Win + middle mouse button** | Drag a window from anywhere inside it, to a zone |
 | **Win + Shift + `** | Open the app's window |

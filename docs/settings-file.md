@@ -89,12 +89,13 @@ the edge between two windows.
 
 An empty value removes a shortcut. It needs `Win`, `Ctrl` or `Alt`, and one other key.
 
-These three only have the keys to hold, and `off` turns them off:
+These four only have the keys to hold, and `off` turns them off:
 
 | Name | Default | Used with |
 | --- | --- | --- |
 | `swap windows` | `Win+Alt` | The arrow keys |
 | `stretch windows` | `Win+Ctrl+Alt` | The arrow keys |
+| `switch windows` | `Win+Ctrl+Shift` | The arrow keys |
 | `change layout` | `Win+Ctrl` | The numbers |
 
 ## Apps

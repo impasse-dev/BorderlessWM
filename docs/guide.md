@@ -43,6 +43,7 @@ it and choose **Quit** to stop the app and put all borders back.
 | Win + down, in the lowest zone | Minimises the window. Win + up right after that brings it back |
 | Win + Alt + arrow keys | Swaps the window with the one in the next zone in that direction |
 | Win + Ctrl + Alt + arrow keys | Stretches the window over more zones |
+| Win + Ctrl + Shift + arrow keys | Switches to the window in that direction, and moves nothing |
 | Win + Ctrl + number | Changes the layout of the monitor with the mouse |
 | Win + PgUp or PgDn | Goes through the windows in the same zone |
 
@@ -52,7 +53,12 @@ Win + arrow keys and Win + PgUp or PgDn are always the same.
 Up to version 0.32.3, Win + Ctrl + Alt + number changed the layout. To have that back, click **Change the layout** in
 Settings > Shortcuts, hold those keys and press a number.
 
-Win + M and Win + Q also work in excluded apps. Closing is the same as a click on the close button, so an app can still
+Win + Ctrl + Shift + arrow keys make the window to the left, to the right, above or below the active one. It has to be one
+that you can see: windows behind others and minimised ones do not count. If two are next to it, such as two above each
+other next to a high one, it is the one that you used last. This works with every window, also outside of zones, on
+another monitor, and while snapping is off.
+
+Win + M, Win + Q and the keys to switch windows also work in excluded apps. Closing is the same as a click on the close button, so an app can still
 ask to save your work.
 
 An app can also have a [shortcut that opens it](#a-shortcut-that-opens-an-app).
@@ -296,8 +302,8 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 
 - The ones for the **active window** and the **global** ones can be changed or removed. Each needs Win, Ctrl or
   Alt.
-- **Swap with the next zone** and **Stretch over more zones** always have the arrow keys, and **Change the layout** always
-  has the numbers. You choose what to hold with them: click the shortcut, hold the keys, and press an arrow key or a
+- **Swap with the next zone**, **Stretch over more zones** and **Switch to the window beside it** always have the arrow
+  keys, and **Change the layout** always has the numbers. You choose what to hold with them: click the shortcut, hold the keys, and press an arrow key or a
   number.
 - **All other shortcuts** lists the ones that are always the same.
 
@@ -380,6 +386,8 @@ These features overlap:
 
 - **Shortcuts do nothing in one app.** It probably runs as administrator. Turn on **Run as administrator** in Settings >
   General > Advanced.
+- **An app does not move, or keeps its border for a while.** It is frozen or busy. BorderlessWM goes on with all other
+  windows, and the app follows as soon as it answers again.
 - **An app is excluded by mistake.** Press Win + Shift + B in it, or click Excluded on the Windows page.
 - **A window is a bit larger than its zone.** Some apps have a smallest size, and do not go below it. With
   [dynamic zones](#dynamic-zones), the windows next to it make room if they can.
