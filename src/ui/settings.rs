@@ -477,6 +477,10 @@ impl View {
         } else if clicked {
             tell(update::ASK, update::LOOK, 0);
         }
+        if clicked || now.stage == Stage::Looking {
+            // nothing tells when it is done
+            ui.ctx().request_repaint_after_secs(0.5);
+        }
     }
 
     fn rare(&mut self, ui: &mut Ui, settings: &mut Settings) {

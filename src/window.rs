@@ -1,9 +1,10 @@
 //! Other apps' windows: what they are, where they are, and their border.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
@@ -300,6 +301,16 @@ fn store_name_of(process: u32) -> Option<String> {
     Some(String::from_utf16_lossy(name.get(..end)?))
 }
 
+/// The apps of windows by their names, as these cannot change while a window is open. Windows can give the
+/// number of a closed window to another one, so the process and the thread of the window are part of it.
+static APPS: LazyLock<Mutex<HashMap<Window, Named>>> = LazyLock::new(Mutex::default);
+
+struct Named {
+    process: u32,
+    thread: u32,
+    app: String,
+}
+
 fn path_of(process: u32) -> Option<String> {
     let mut path = [0; MAX_PATH as usize * 4];
     let mut length = path.len() as u32;
@@ -549,7 +560,24 @@ impl Window {
 
     /// The file name of its app, such as RuneLite.exe.
     pub fn app(self) -> Option<String> {
-        app_of(self.process())
+        let mut process = 0;
+        let thread = unsafe { GetWindowThreadProcessId(self.hwnd(), Some(&mut process)) };
+        let mut apps = APPS.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_same = |known: &&Named| (known.process, known.thread) == (process, thread);
+        if let Some(known) = apps.get(&self).filter(is_same) {
+            return Some(known.app.clone());
+        }
+        let app = app_of(process)?;
+        if apps.len() % 64 == 63 {
+            apps.retain(|window, _| window.exists());
+        }
+        let named = Named {
+            process,
+            thread,
+            app: app.clone(),
+        };
+        apps.insert(self, named);
+        Some(app)
     }
 
     pub fn process(self) -> u32 {
@@ -711,6 +739,32 @@ impl Window {
         let _ = unsafe { ShowWindow(self.hwnd(), how) };
     }
 
+    /// The same, but it goes straight to the whole area of the screen, and not through its smaller place.
+    fn leave_maximized_to(self, screen: &Monitor) {
+        let [left, top, right, bottom] = self.room();
+        let (area, full) = (screen.area, screen.full);
+        // Windows counts this place from the corner of the area without the taskbar
+        let (across, down) = (area.left - full.left, area.top - full.top);
+        let active = unsafe { GetForegroundWindow() } == self.hwnd();
+        let mut how = placement();
+        how.showCmd = if active {
+            SW_SHOWNORMAL
+        } else {
+            SW_SHOWNOACTIVATE
+        }
+        .0 as u32;
+        how.rcNormalPosition = RECT {
+            left: area.left - left - across,
+            top: area.top - top - down,
+            right: area.right + right - across,
+            bottom: area.bottom + bottom - down,
+        };
+        let _ = unsafe { SetWindowPlacement(self.hwnd(), &how) };
+        if self.is_maximized() {
+            self.leave_maximized();
+        }
+    }
+
     /// The place that it gets in a zone. A dialog with a fixed size only moves.
     pub fn in_zone(self, zone: Rect) -> Rect {
         if self.has_sizes() {
@@ -794,6 +848,23 @@ impl Window {
         )
     }
 
+    /// The scaling of the window. Its app can have another smallest size with another one.
+    pub fn dpi(self) -> u32 {
+        unsafe { GetDpiForWindow(self.hwnd()) }
+    }
+
+    /// If its app does something with messages. Waits a moment for it.
+    pub fn answers(self) -> bool {
+        let (none, flags) = (LPARAM(0), SMTO_ABORTIFHUNG);
+        let window = self.hwnd();
+        unsafe { SendMessageTimeoutW(window, WM_NULL, WPARAM(0), none, flags, 100, None) }.0 != 0
+    }
+
+    /// If this app changed something about it that has to be undone, which needs its app.
+    pub fn is_changed(self) -> bool {
+        self.is_borderless() || self.has(MENU) || self.has(ON_TOP)
+    }
+
     /// Moves the window so that what one sees of it fills this place.
     pub fn move_to(self, place: Rect) -> bool {
         let window = self.hwnd();
@@ -823,19 +894,28 @@ impl Window {
         }
     }
 
-    fn set_style(self, style: u32, ex_style: u32) {
+    /// Windows shows this only after the frame is said to have changed.
+    fn write_style(self, style: u32, ex_style: u32) {
         let window = self.hwnd();
         unsafe {
             SetLastError(WIN32_ERROR(0));
             SetWindowLongPtrW(window, GWL_STYLE, style as isize);
             SetWindowLongPtrW(window, GWL_EXSTYLE, ex_style as isize);
-            let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE;
-            let flags = flags | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-            let _ = SetWindowPos(window, None, 0, 0, 0, 0, flags);
-            // else a busy app leaves the old title bar in the picture of its window for a while
-            let flags = RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN;
-            let _ = RedrawWindow(Some(window), None, None, flags);
         }
+    }
+
+    fn set_style(self, style: u32, ex_style: u32) {
+        self.write_style(style, ex_style);
+        let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE;
+        let flags = flags | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let _ = unsafe { SetWindowPos(self.hwnd(), None, 0, 0, 0, 0, flags) };
+        self.draw_again();
+    }
+
+    /// Else a busy app leaves the old title bar in the picture of its window for a while.
+    fn draw_again(self) {
+        let flags = RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN;
+        let _ = unsafe { RedrawWindow(Some(self.hwnd()), None, None, flags) };
     }
 
     /// Only while it is in a zone. Without a border it has none anyway.
@@ -949,9 +1029,57 @@ impl Window {
         room
     }
 
+    /// How far the content is from the sides of the window: left, top, right and bottom.
+    fn sides(self) -> Option<[i32; 4]> {
+        let (mut inside, mut corner) = (RECT::default(), POINT::default());
+        unsafe {
+            GetClientRect(self.hwnd(), &mut inside).ok()?;
+            ClientToScreen(self.hwnd(), &mut corner).ok().ok()?;
+        }
+        let outside = self.outside();
+        let (left, top) = (corner.x - outside.left, corner.y - outside.top);
+        let right = outside.width() - left - inside.right;
+        let bottom = outside.height() - top - inside.bottom;
+        Some([left, top, right, bottom])
+    }
+
+    /// If the app draws a title bar of its own, in the place of the one of Windows.
+    fn draws_title(self) -> bool {
+        let title = unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, self.dpi()) };
+        self.has_caption() && self.sides().is_some_and(|sides| sides[1] < title)
+    }
+
+    /// The same, with room around it for the frame of Windows, which can stay after the frame is gone.
+    pub fn has_own_title(self) -> bool {
+        self.draws_title() && self.sides().is_some_and(|sides| sides[0] > 0)
+    }
+
+    /// If its app is made with Chromium, such as browsers and apps with Electron. These always leave that room.
+    pub fn is_chromium(self) -> bool {
+        self.class().starts_with("Chrome_WidgetWin_")
+    }
+
+    /// Takes the marks of a kept frame off a window that shows the title bar of Windows by now, so that it
+    /// loses its border as others do. Gives if it did.
+    pub fn stop_keeping(self) -> bool {
+        if !self.keeps_frame()
+            || !self.has_caption()
+            || self.is_maximized()
+            || self.is_minimized()
+            || self.draws_title()
+        {
+            return false;
+        }
+        let _ = unsafe { RemovePropW(self.hwnd(), FRAME) };
+        self.set_black_outline(false);
+        self.keep_borderless();
+        true
+    }
+
     /// Gives the place that it keeps. A maximized window still takes the whole screen. Fails for
-    /// an app that runs as administrator, unless this one does too.
-    pub fn remove_border(self, black_outline: bool) -> Option<Rect> {
+    /// an app that runs as administrator, unless this one does too. One that keeps its frame is only marked.
+    /// For any other, Windows shows it after show_borderless.
+    pub fn remove_border(self, keeps_frame: bool, black_outline: bool) -> Option<Rect> {
         let window = self.hwnd();
         if unsafe { IsHungAppWindow(window) }.as_bool() {
             return None;
@@ -965,8 +1093,12 @@ impl Window {
             if unsafe { GetWindowPlacement(window, &mut before) }.is_ok() {
                 normal = Some(rect(before.rcNormalPosition));
             }
-            place = self.screen().map_or(place, |screen| screen.area);
-            self.leave_maximized();
+            if let Some(screen) = self.screen() {
+                place = screen.area;
+                self.leave_maximized_to(&screen);
+            } else {
+                self.leave_maximized();
+            }
         } else {
             let [left, top, right, bottom] = self.room();
             place = Rect::new(
@@ -994,21 +1126,39 @@ impl Window {
             self.unmark();
             return None;
         }
-        // A part of it can be back already, as Java adds the frame just after a window opens. That is
-        // not a failure: keep_borderless takes it off again, which needs the marks.
-        self.set_style(style & !BORDER, ex_style & !EX_BORDER);
-        if self.has_caption() {
-            self.set_style(style, ex_style);
-            self.unmark();
-            return None;
+        if keeps_frame {
+            self.mark_frame(black_outline);
+            if normal.is_some() {
+                self.move_to(place);
+            }
+        } else {
+            self.write_style(style & !BORDER, ex_style & !EX_BORDER);
+            // Java can have put a part of it back already, which show_borderless takes off again
+            if self.has_caption() {
+                self.write_style(style, ex_style);
+                self.unmark();
+                return None;
+            }
         }
+        self.round(DWMWCP_DONOTROUND.0);
+        Some(place)
+    }
+
+    /// The second half of remove_border: Windows takes the border away and moves the window in one step. This
+    /// waits for the app.
+    pub fn show_borderless(self, place: Rect, black_outline: bool) {
+        let window = self.hwnd();
+        let flags = SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let (width, height) = (place.width(), place.height());
+        unsafe {
+            let _ = SetWindowPos(window, None, place.left, place.top, width, height, flags);
+        }
+        self.draw_again();
         if self.own_frame() {
             self.give_frame_back(black_outline);
+            self.move_to(place);
         }
         self.keep_borderless();
-        self.round(DWMWCP_DONOTROUND.0);
-        self.move_to(place);
-        Some(place)
     }
 
     /// It is one of the windows that never showed a title bar or a frame of Windows, but still have it.
@@ -1029,33 +1179,29 @@ impl Window {
         {
             return false;
         }
-        let (mut inside, mut corner) = (RECT::default(), POINT::default());
-        let found = unsafe {
-            GetClientRect(window, &mut inside).is_ok()
-                && ClientToScreen(window, &mut corner).as_bool()
-        };
-        let outside = self.outside();
-        let (left, top) = (corner.x - outside.left, corner.y - outside.top);
-        let right = outside.width() - left - inside.right;
-        let bottom = outside.height() - top - inside.bottom;
-        found && zones::is_frame([left, top, right, bottom])
+        self.sides().is_some_and(zones::is_frame)
     }
 
     /// With the frame of Windows, that room cannot be seen, and the content goes to the edges.
     fn give_frame_back(self, black_outline: bool) {
         let known = |name| unsafe { GetPropW(self.hwnd(), name) }.0 as usize as u32;
         let (style, ex_style) = (known(STYLE), known(EX_STYLE));
-        let mark = HANDLE(std::ptr::without_provenance_mut(1));
-        if unsafe { SetPropW(self.hwnd(), FRAME, Some(mark)) }.is_ok() {
-            if black_outline {
-                // before Windows draws it
-                self.set_black_outline(true);
-            }
+        if self.mark_frame(black_outline) {
             self.set_style(
                 self.style() | style & BORDER,
                 self.ex_style() | ex_style & EX_BORDER,
             );
         }
+    }
+
+    fn mark_frame(self, black_outline: bool) -> bool {
+        let mark = HANDLE(std::ptr::without_provenance_mut(1));
+        let done = unsafe { SetPropW(self.hwnd(), FRAME, Some(mark)) }.is_ok();
+        if done && black_outline {
+            // before Windows draws it
+            self.set_black_outline(true);
+        }
+        done
     }
 
     /// An app can leave that room later. Gives if it did.
@@ -1079,9 +1225,10 @@ impl Window {
         }
     }
 
-    /// Some apps put their border back themselves.
-    pub fn keep_borderless(self) {
-        if self.has_frame() && !unsafe { IsHungAppWindow(self.hwnd()) }.as_bool() {
+    /// Some apps put their border back themselves. Gives if this one did, and it is gone again.
+    pub fn keep_borderless(self) -> bool {
+        let was_back = self.has_frame() && !unsafe { IsHungAppWindow(self.hwnd()) }.as_bool();
+        if was_back {
             // the app can have added what the window did not have before, such as the frame to resize it
             let known = unsafe { GetPropW(self.hwnd(), STYLE) }.0 as usize;
             let known = known | (self.style() & BORDER) as usize;
@@ -1089,6 +1236,7 @@ impl Window {
             let _ = unsafe { SetPropW(self.hwnd(), STYLE, Some(known)) };
             self.set_style(self.style() & !BORDER, self.ex_style() & !EX_BORDER);
         }
+        was_back
     }
 
     /// If the app put its border back, or a part of it. Java does that when a window can be resized

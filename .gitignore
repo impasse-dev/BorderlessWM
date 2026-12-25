@@ -3,5 +3,6 @@
 # what the app writes next to its exe
 settings*.txt
 places.txt
+frames.txt
 undo.txt
 log.txt

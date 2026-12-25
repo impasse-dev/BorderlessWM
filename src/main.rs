@@ -4,6 +4,7 @@
 mod dynamic;
 mod edit;
 mod flyout;
+mod frames;
 mod grab;
 mod panel;
 mod places;
@@ -329,6 +330,7 @@ mod run {
                 if !is_resizing() {
                     app.on_drag(window, false);
                 }
+                app.let_go(window);
                 app.set_moving(true);
             }),
             EVENT_SYSTEM_MOVESIZEEND => with(|app| {
@@ -462,6 +464,7 @@ mod run {
                     app::FLASH_TIMER => app.on_flash_end(),
                     app::DESKTOP_TIMER => app.on_desktop_end(),
                     app::ADAPT_TIMER => app.on_adapt(),
+                    app::BACK_TIMER => app.on_back_look(),
                     _ => {}
                 });
             }
