@@ -1058,7 +1058,10 @@ impl App {
     pub fn adapt_if_still(&mut self) {
         let is_gone = |window: &Window| !window.is_visible() || window.is_minimized();
         let mut known = self.adapted.values().flat_map(|adapted| &adapted.windows);
-        let is_still = self.settling.is_empty() && self.resized.is_empty();
+        // the others do not wait for one whose app does not answer
+        let settling = self.settling.iter().map(|settling| &settling.window);
+        let mut moving = settling.chain(self.resized.keys());
+        let is_still = moving.all(|window| self.movers.is_late(*window));
         if !self.is_busy() && (is_still || known.any(|(window, _)| is_gone(window))) {
             self.adapt();
         }
