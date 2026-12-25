@@ -349,6 +349,8 @@ impl App {
                 self.meet(window, true);
             }
         }
+        // one that was minimised takes its room back at once, also if another app does not answer now
+        self.adapt();
         self.setup_sizes.clear();
         // The first one is the active window, and the others are right behind it. An app that is still
         // opening gets there when its window does.

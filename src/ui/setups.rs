@@ -1,5 +1,6 @@
 //! Setups on the page with profiles: a few windows with their places.
 
+use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
     Align, Align2, Button, Checkbox, ComboBox, FontId, Frame, Id, Layout as Flow, Margin, Modal,
     Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, vec2,
@@ -24,6 +25,8 @@ pub struct Saving {
     name: String,
     /// the windows that the user does not want in it
     without: Vec<Window>,
+    /// it has just opened, so the name can be typed at once
+    is_new: bool,
 }
 
 const LONGEST: usize = 40;
@@ -136,6 +139,7 @@ impl View {
         self.saving = Some(Saving {
             name: names.find(|name| !has(name)).unwrap_or_default(),
             without: Vec::new(),
+            is_new: true,
         });
     }
 
@@ -159,12 +163,18 @@ impl View {
             ui.label(RichText::new(about).color(DIM));
             ui.add_space(4.0);
             ui.label("Name");
-            ui.add(
-                TextEdit::singleline(&mut saving.name)
-                    .margin(Margin::symmetric(10, 7))
-                    .desired_width(f32::INFINITY)
-                    .char_limit(LONGEST),
-            );
+            let length = saving.name.chars().count();
+            let mut edit = TextEdit::singleline(&mut saving.name)
+                .margin(Margin::symmetric(10, 7))
+                .desired_width(f32::INFINITY)
+                .char_limit(LONGEST)
+                .show(ui);
+            if std::mem::take(&mut saving.is_new) {
+                let all = CCursorRange::two(CCursor::new(0), CCursor::new(length));
+                edit.state.cursor.set_char_range(Some(all));
+                edit.state.store(ui.ctx(), edit.response.id);
+                edit.response.request_focus();
+            }
             ui.add_space(4.0);
             if listed.is_empty() {
                 let about = "No windows are open. Minimised and excluded ones cannot be saved.";
