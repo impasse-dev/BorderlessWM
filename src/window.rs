@@ -233,6 +233,28 @@ pub fn monitors() -> Vec<Monitor> {
     }
 }
 
+/// Asks the apps of these windows to move them, without waiting for one after the other. So all of them do it at
+/// about the same time. Gives the ones that still have to be cut when they are there.
+pub fn move_at_once(places: &[(Window, Rect)]) -> Vec<Window> {
+    let mut sized = Vec::new();
+    for (window, place) in places {
+        // this one has to wait, but only the first time
+        if window.is_maximized() {
+            window.move_to(*place);
+            continue;
+        }
+        let (to, flags) = window.outer(*place);
+        let (width, height) = (to.width(), to.height());
+        let how = flags | SWP_ASYNCWINDOWPOS;
+        let hwnd = window.hwnd();
+        let done = unsafe { SetWindowPos(hwnd, None, to.left, to.top, width, height, how) };
+        if done.is_ok() && !flags.contains(SWP_NOSIZE) {
+            sized.push(*window);
+        }
+    }
+    sized
+}
+
 pub fn cursor() -> POINT {
     let mut point = POINT::default();
     let _ = unsafe { GetCursorPos(&mut point) };
@@ -710,7 +732,7 @@ impl Window {
     }
 
     /// Windows does not change the part that shows when the size changes.
-    fn cut(self) {
+    pub fn cut(self) {
         let trim @ [left, top, right, bottom] = self.trim();
         if trim == [0; 4] {
             return;
@@ -876,11 +898,11 @@ impl Window {
         unsafe { GetDpiForWindow(self.hwnd()) }
     }
 
-    /// If its app does something with messages. Waits a moment for it.
-    pub fn answers(self) -> bool {
+    /// If its app does something with messages. Waits up to this many milliseconds for it.
+    pub fn answers(self, most: u32) -> bool {
         let (none, flags) = (LPARAM(0), SMTO_ABORTIFHUNG);
         let window = self.hwnd();
-        unsafe { SendMessageTimeoutW(window, WM_NULL, WPARAM(0), none, flags, 100, None) }.0 != 0
+        unsafe { SendMessageTimeoutW(window, WM_NULL, WPARAM(0), none, flags, most, None) }.0 != 0
     }
 
     /// If this app changed something about it that has to be undone, which needs its app.

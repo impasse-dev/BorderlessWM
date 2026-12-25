@@ -19,6 +19,7 @@ use crate::panel::Panel;
 use crate::places::Places;
 use crate::settings::{self, Extra, Place, Profile, Settings, Spread};
 use crate::shortcut::{Known, STORE_FRAME, ToOpen};
+use crate::together::Together;
 use crate::watch::Watch;
 use crate::window::{self, Kept, Monitor, Window};
 use crate::zones::{self, Direction, FULL, Growth, Layout, Rect};
@@ -96,9 +97,13 @@ const LATE: Duration = Duration::from_secs(4);
 const QUIET: Duration = Duration::from_millis(20);
 /// how long a change waits that cannot be looked at yet
 const LATER: Duration = Duration::from_millis(100);
+/// The windows next to one that changes its size follow at once, but not more often than this.
+const FOLLOWS: Duration = Duration::from_millis(10);
 /// A window that changes its size more often than this in a row has to wait, so that apps cannot keep each
-/// other moving.
-const SIZES: u32 = 6;
+/// other moving. A user who opens and closes a panel again and again should not get there.
+const SIZES: u32 = 30;
+/// A window that moves itself by a pixel or so this often in a row can stay there.
+const NUDGES: u32 = 6;
 const TOO_OFTEN: Duration = Duration::from_secs(1);
 /// A window that covers a monitor goes back there this often in a row, and then its app has its way. A user who
 /// opens and closes a panel again and again should not get there.
@@ -126,6 +131,11 @@ struct Wants {
     before: (i32, i32),
     /// how often it changed in a row, and when that was
     changes: Option<(u32, Instant)>,
+    /// The last size that its app gave it, and if that was more or less than the one before. An app that opens a
+    /// panel bit by bit goes on in one direction, and that is not too often.
+    asked: ((i32, i32), (i32, i32)),
+    /// the same as `changes` for moves by a pixel or so
+    nudges: Option<(u32, Instant)>,
 }
 
 /// The zones of a monitor with room for the windows in them.
@@ -208,6 +218,8 @@ struct Settling {
     waits: bool,
     /// where the last look found it, if that was not its place
     last: Option<Rect>,
+    /// It only moves by a pixel or so. If it gets another size, that is what its app wants.
+    is_nudge: bool,
 }
 
 struct Drag {
@@ -261,8 +273,9 @@ struct Resize {
     limits: (i32, i32),
     /// the windows on the monitor, with their zones and their places
     windows: Vec<(Window, Vec<usize>, Rect)>,
-    /// for the same windows
-    movers: Vec<Mover>,
+    /// the ones that moved since the start
+    follow: HashSet<Window>,
+    mover: Together,
     /// The places that they had. Only there if they stay in them until the end.
     outline: Option<Vec<Rect>>,
     moved: bool,
@@ -296,6 +309,10 @@ pub struct App {
     adapted: HashMap<String, Adapted>,
     /// changed their own size or place, and when to look at them
     resized: HashMap<Window, Instant>,
+    /// They changed their size, and have to move by a pixel or so when they are done with it.
+    aside: HashSet<Window>,
+    /// while the zones follow the size of this one
+    sized: Option<Window>,
     watch: Watch,
     /// where the files of apps with a shortcut are
     known: Known,
@@ -426,6 +443,8 @@ impl App {
             zoned: HashMap::new(),
             adapted: HashMap::new(),
             resized: HashMap::new(),
+            aside: HashSet::new(),
+            sized: None,
             watch: Watch::new(main),
             known: store::known(),
             opened: None,
@@ -792,6 +811,13 @@ impl App {
 
     /// The smallest size of the window. If its app does not answer, this is what it said last.
     fn least(&mut self, window: Window) -> (i32, i32) {
+        if self.sized == Some(window) {
+            // It is busy with its new size now, and the others should not have to wait for that. What it said
+            // before can be from when it was larger.
+            let (known, now) = (self.least.get(&window), window.place());
+            let (width, height) = known.copied().unwrap_or_default();
+            return (width.min(now.width()), height.min(now.height()));
+        }
         if !self.movers.is_late(window) {
             if let Some(least) = window.least(Some(ANSWER)) {
                 self.least.insert(window, least);
@@ -1192,7 +1218,12 @@ impl App {
         }
         // the windows go first, as the edges between them depend on which ones are on their way
         for (window, place, is_new) in moves {
-            if is_new || self.is_going(window) || window.place() != place {
+            let now = window.place();
+            // A Java app is still busy with its new size, and could go back to the old one if it is moved now.
+            if self.sized == Some(window) && now != place && now.is_near(place, dynamic::NEAR) {
+                self.aside.insert(window);
+            } else if is_new || self.is_going(window) || now != place {
+                self.aside.remove(&window);
                 self.put(window, place);
             }
         }
@@ -1218,11 +1249,30 @@ impl App {
         let Some(zoned) = self.zoned.get(&window) else {
             return;
         };
-        if !self.settings.dynamic || window.place() == zoned.place {
+        let (before, now) = (zoned.place, window.place());
+        if !self.settings.dynamic || now == before {
             self.resized.remove(&window);
             return;
         }
-        self.look_later(window, QUIET);
+        // One that is just being put there can still go back, and one that got to another place can be about to
+        // change its size too.
+        let has_size = dynamic::change(before, now) == Change::Size;
+        self.settling
+            .retain(|s| s.window != window || !(s.is_nudge && has_size));
+        let is_settling = self.settling.iter().any(|s| s.window == window);
+        if is_settling || self.is_busy() || self.movers.is_busy(window) || !has_size {
+            self.look_later(window, QUIET);
+            return;
+        }
+        let last = zoned.wants.changes.map(|(_, last)| last.elapsed());
+        if last.is_some_and(|last| last < FOLLOWS) {
+            self.look_later(window, FOLLOWS);
+            return;
+        }
+        self.resized.remove(&window);
+        if let Some(later) = self.follow_size(window) {
+            self.look_later(window, later);
+        }
     }
 
     fn look_later(&mut self, window: Window, wait: Duration) {
@@ -1276,14 +1326,24 @@ impl App {
                 let same =
                     (now.width(), now.height()) == (zoned.place.width(), zoned.place.height());
                 let place = zoned.place;
-                let changes = zoned.wants.changes;
-                let changes = changes.filter(|(_, last)| last.elapsed() < IN_A_ROW);
-                let count = changes.map_or(0, |changes| changes.0);
-                if same && now != place && count < SIZES {
+                let nudges = zoned.wants.nudges;
+                let nudges = nudges.filter(|(_, last)| last.elapsed() < IN_A_ROW);
+                let count = nudges.map_or(0, |nudges| nudges.0);
+                // The last bit of a change in many small steps. Otherwise it has a size that suits its app.
+                let is_rest = zoned.wants.changes;
+                let is_rest = is_rest.is_some_and(|(_, last)| last.elapsed() < TOO_OFTEN);
+                let most = if same { NUDGES } else { u32::from(is_rest) };
+                if self.aside.remove(&window) && now != place {
+                    self.put(window, place);
+                    self.hold_shortly(window, true);
+                } else if now != place && count < most {
                     if let Some(zoned) = self.zoned.get_mut(&window) {
-                        zoned.wants.changes = Some((count + 1, Instant::now()));
+                        zoned.wants.nudges = Some((count + 1, Instant::now()));
                     }
                     self.put(window, place);
+                    if is_rest {
+                        self.hold_shortly(window, true);
+                    }
                 }
                 return None;
             }
@@ -1314,7 +1374,11 @@ impl App {
         }
         let changes = old.changes.filter(|(_, last)| last.elapsed() < IN_A_ROW);
         let count = changes.map_or(0, |changes| changes.0);
+        let (own, last) = ((now.width(), now.height()), old.asked.0);
+        let way = ((own.0 - last.0).signum(), (own.1 - last.1).signum());
+        let goes_on = count > 0 && way == old.asked.1 && way != (0, 0);
         if let Some((_, last)) = changes
+            && !goes_on
             && count >= SIZES
             && last.elapsed() < TOO_OFTEN
         {
@@ -1329,14 +1393,28 @@ impl App {
             zoned.wants = Wants {
                 size,
                 before,
-                changes: Some((count + 1, Instant::now())),
+                changes: Some((count + u32::from(!goes_on), Instant::now())),
+                asked: (own, way),
+                nudges: None,
             };
         }
+        self.sized = Some(window);
         self.arrange(&monitor, &[]);
-        if let Some(settling) = self.settling.iter_mut().find(|s| s.window == window) {
-            settling.hold = SETTLE_OWN;
+        self.sized = None;
+        if self.aside.contains(&window) {
+            self.look_later(window, QUIET);
+        } else {
+            self.hold_shortly(window, false);
         }
         None
+    }
+
+    /// The user can have it change its size again soon.
+    fn hold_shortly(&mut self, window: Window, is_nudge: bool) {
+        if let Some(settling) = self.settling.iter_mut().find(|s| s.window == window) {
+            settling.hold = SETTLE_OWN;
+            settling.is_nudge = is_nudge;
+        }
     }
 
     /// These windows did not get as small as they should. Their app did not say so before.
@@ -1623,7 +1701,11 @@ impl App {
         dynamic::forget_line(&mut offsets, &line);
         let outline = self.settings.outline;
         keys::set_outlines(outline);
-        let movers = windows.iter().map(|window| self.movers.mover(window.0));
+        let all = windows.iter().map(|window| window.0);
+        let slow = all.clone();
+        let slow = slow.filter(|w| self.movers.is_late(*w) || self.movers.is_busy(*w));
+        let slow = slow.collect();
+        let movers = all.map(|window| (window, self.movers.mover(window)));
         let movers = movers.collect();
         self.resize = Some(Resize {
             grip: cursor - pixel(side.at, side.upright, monitor.area) - moved,
@@ -1634,7 +1716,8 @@ impl App {
             line,
             zones,
             limits: (least, most),
-            movers,
+            follow: HashSet::new(),
+            mover: Together::new(movers, slow),
             outline: outline.then(|| windows.iter().map(|window| window.2).collect()),
             windows,
             moved: false,
@@ -1676,16 +1759,22 @@ impl App {
         let moved = dynamic::side_offset(&resize.zones, &resize.offsets, side);
         self.handles
             .follow(*handle, side_place(side, area, space, moved));
-        for ((window, chosen, place), mover) in resize.windows.iter_mut().zip(&resize.movers) {
+        let mut moved = Vec::new();
+        for (window, chosen, place) in &mut resize.windows {
             if let Some(new) = zones::around(&places, chosen)
                 && new != *place
             {
                 *place = new;
-                resize.moved = true;
-                if resize.outline.is_none() {
-                    mover.go(To::Place(window.in_zone(new)));
-                }
+                moved.push(*window);
             }
+        }
+        resize.moved |= !moved.is_empty();
+        resize.follow.extend(moved);
+        if resize.outline.is_none() && resize.moved {
+            let all = resize.windows.iter();
+            let all = all.filter(|(window, _, _)| resize.follow.contains(window));
+            let all = all.map(|(window, _, place)| (*window, window.in_zone(*place)));
+            resize.mover.go(all.collect());
         }
         if let Some(before) = &resize.outline {
             let changed = resize.windows.iter().zip(before);
@@ -1732,10 +1821,13 @@ impl App {
         let Some(resize) = resize.filter(|resize| resize.moved) else {
             return;
         };
-        let until = Instant::now() + ARRIVE;
-        for ((window, _, _), mover) in resize.windows.iter().zip(&resize.movers) {
-            mover.finish(until);
-            log(&format!("{}: {}", about(*window), mover.about()));
+        if resize.outline.is_none() {
+            resize.mover.finish(Instant::now() + ARRIVE);
+            let count = resize.follow.len();
+            log(&format!(
+                "{count} windows at the edge: {}",
+                resize.mover.about()
+            ));
         }
         let (monitor, line) = (resize.monitor, resize.line);
         // the user says how large the windows at this line are
@@ -1854,6 +1946,7 @@ impl App {
             loses_border: false,
             waits: false,
             last: None,
+            is_nudge: false,
         });
         self.timer(SETTLE_TIMER, Some(30));
     }
@@ -2005,6 +2098,7 @@ impl App {
         self.met.retain(|window| window.exists());
         self.framed.retain(|window, _| window.exists());
         self.floors.retain(|window, _| window.exists());
+        self.aside.retain(|window| window.exists());
         self.corrected.retain(|window| window.exists());
         self.end_opening();
         self.movers.forget_closed();
@@ -3885,7 +3979,9 @@ impl App {
         while !windows.is_empty() {
             let (ready, stuck): (Vec<Window>, Vec<Window>) =
                 windows.into_iter().partition(|window| {
-                    !self.movers.is_late(*window) && window.answers() && self.movers.wait(*window)
+                    !self.movers.is_late(*window)
+                        && window.answers(100)
+                        && self.movers.wait(*window)
                 });
             for window in ready {
                 window.set_menu(true);

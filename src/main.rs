@@ -47,6 +47,8 @@ mod startup;
 #[cfg(windows)]
 mod store;
 #[cfg(windows)]
+mod together;
+#[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod ui;
