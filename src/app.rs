@@ -719,7 +719,12 @@ impl App {
             log(&format!("{}: border stays", about(window)));
             return;
         };
-        log(&format!("{}: borderless, as all are", about(window)));
+        let how = if window.keeps_frame() {
+            ", and draws its own title bar"
+        } else {
+            ""
+        };
+        log(&format!("{}: borderless, as all are{how}", about(window)));
         self.by_all.insert(window);
         self.settle(window, (!is_free).then_some(place));
     }
@@ -1647,6 +1652,17 @@ impl App {
         self.framed.retain(|window, _| window.exists());
         for window in self.met.clone() {
             self.look_at(window);
+        }
+        for window in self.met.clone() {
+            let is_held = self.settling.iter().any(|s| s.window == window);
+            if !is_held && !self.is_busy() && window.check_own_frame() {
+                log(&format!("{}: keeps its own title bar", about(window)));
+                // the change of its frame can move it
+                let place = self.zoned.get(&window).map(|zoned| zoned.place);
+                if let Some(place) = place {
+                    self.put(window, place);
+                }
+            }
         }
         // nothing tells either when a window behind the others closes
         self.adapt_if_still();

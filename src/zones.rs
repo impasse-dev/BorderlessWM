@@ -343,6 +343,15 @@ fn grid(area: Rect, space: i32, columns: &[i32], rows: &[i32], cells: &[Vec<usiz
         .collect()
 }
 
+/// If the sides around the content of a window are an even frame: the same at the left, the right and the
+/// bottom, and at the top the same or nothing.
+pub fn is_frame(sides: [i32; 4]) -> bool {
+    const MOST: i32 = 24;
+    let [left, top, right, bottom] = sides;
+    let is_even = left == right && left == bottom && (top == 0 || top == left);
+    is_even && (1..=MOST).contains(&left)
+}
+
 /// The rectangle around some zones.
 pub fn around(zones: &[Rect], chosen: &[usize]) -> Option<Rect> {
     let chosen = chosen.iter().filter_map(|zone| zones.get(*zone).copied());
@@ -783,6 +792,15 @@ mod tests {
 
     fn zones(layout: &str, space: i32) -> Vec<Rect> {
         Layout::parse(layout).unwrap().zones(AREA, space)
+    }
+
+    #[test]
+    fn a_frame_is_even() {
+        assert!(is_frame([7, 0, 7, 7]) && is_frame([8; 4]));
+        // a toolbar, a title bar, a line or nothing
+        for other in [[0, 30, 0, 0], [7, 31, 7, 7], [0, 0, 0, 1], [0; 4], [90; 4]] {
+            assert!(!is_frame(other));
+        }
     }
 
     #[test]
