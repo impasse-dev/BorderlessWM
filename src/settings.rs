@@ -487,6 +487,8 @@ pub struct Settings {
     pub size: Option<Grab>,
     /// windows get their new size only at the end, and until then there is a line around it
     pub outline: bool,
+    /// zones make room for a window that needs more than its own
+    pub dynamic: bool,
     pub monitors: Vec<(String, usize)>,
     /// the layout of a monitor after the user dragged the edges between windows
     pub resized: Vec<(String, Layout)>,
@@ -551,6 +553,7 @@ impl Default for Settings {
             drag: Some(Grab::standard()),
             size: None,
             outline: false,
+            dynamic: true,
             monitors: Vec::new(),
             resized: Vec::new(),
         }
@@ -668,6 +671,7 @@ impl Settings {
                 "snapping" | "snap keys" => self.snapping = on()?,
                 "screen edges" => self.edges = on()?,
                 "follow layout" => self.follow = on()?,
+                "dynamic zones" => self.dynamic = on()?,
                 // was on for everyone before
                 "restore size" => {}
                 "size from before" => self.restore = on()?,
@@ -791,6 +795,8 @@ impl Settings {
              taskbar only with start = {}\n\
              screen edges = {}\n\
              follow layout = {}\n\
+             # the zones next to a window get smaller when it needs more room\n\
+             dynamic zones = {}\n\
              # when a window is dragged out of its zone\n\
              size from before = {}\n\
              # keys and a mouse button: Left, Middle, Right, Mouse4 or Mouse5. Or off\n\
@@ -840,6 +846,7 @@ impl Settings {
             on(self.hide_taskbar),
             on(self.edges),
             on(self.follow),
+            on(self.dynamic),
             on(self.restore),
             self.drag.map_or("off".into(), Grab::text),
             self.size.map_or("off".into(), Grab::text),
@@ -1191,6 +1198,7 @@ mod tests {
         settings.keep_border("Notes.exe", true);
         settings.edges = false;
         settings.follow = false;
+        settings.dynamic = false;
         settings.restore = true;
         settings.drag = Grab::parse("Ctrl+Alt+Left");
         settings.size = Grab::parse("Mouse5");

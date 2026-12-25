@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
+use crate::dynamic::{self, Change, Need};
 use crate::edit::{self, Line, Side};
 use crate::extras::{Extras, Wanted};
 use crate::grab::Roles;
@@ -16,6 +17,7 @@ use crate::panel::Panel;
 use crate::places::Places;
 use crate::settings::{self, Extra, Place, Profile, Settings, Spread};
 use crate::shortcut::{Known, STORE_FRAME, ToOpen};
+use crate::watch::Watch;
 use crate::window::{self, Kept, Monitor, Window};
 use crate::zones::{self, Direction, FULL, Growth, Layout, Rect};
 use crate::{desktop, keys, launch, log, store, tray};
@@ -50,9 +52,13 @@ pub const DESKTOP_TIMER: usize = 9;
 pub const DELAY_TIMER: usize = 8;
 /// looks for borders that apps put back themselves
 pub const FRAME_TIMER: usize = 10;
+/// waits until a window in a zone has the size that it gives itself
+pub const ADAPT_TIMER: usize = 11;
 
 /// Java apps such as RuneLite can go back to their old size a moment after a change.
 const SETTLE: Duration = Duration::from_millis(1000);
+/// The same for one that has just changed its size by itself, as the user can do that again soon.
+const SETTLE_OWN: Duration = Duration::from_millis(200);
 const TRIES: u32 = 8;
 /// An app that puts its border back this often in a row keeps it.
 const FRAME_TRIES: u32 = 5;
@@ -66,6 +72,15 @@ const IDLE: Duration = Duration::from_secs(10);
 /// how much longer an app gets that is busy
 const LATE: Duration = Duration::from_secs(4);
 
+/// An app can change the place and the size of its window one after the other.
+const QUIET: Duration = Duration::from_millis(20);
+/// how long a change waits that cannot be looked at yet
+const LATER: Duration = Duration::from_millis(100);
+/// A window that changes its size more often than this in a row has to wait, so that apps cannot keep each
+/// other moving.
+const SIZES: u32 = 6;
+const TOO_OFTEN: Duration = Duration::from_secs(1);
+
 struct Zoned {
     monitor: String,
     /// empty when Windows does not tell
@@ -74,6 +89,27 @@ struct Zoned {
     place: Rect,
     /// the width and height from before it was snapped
     before: Option<(i32, i32)>,
+    wants: Wants,
+}
+
+/// The room that a window took by itself, or because it does not get as small as it should.
+#[derive(Clone, Copy, Default)]
+struct Wants {
+    /// the width and height, 0 if it is fine with its zone
+    size: (i32, i32),
+    /// how much of it is on its left and at its top
+    before: (i32, i32),
+    /// how often it changed in a row, and when that was
+    changes: Option<(u32, Instant)>,
+}
+
+/// The zones of a monitor with room for the windows in them.
+struct Adapted {
+    /// as the layout has them
+    base: Vec<Rect>,
+    zones: Vec<Rect>,
+    /// that it was made for
+    windows: Vec<(Window, Vec<usize>)>,
 }
 
 /// What a window was like before it covered the whole monitor.
@@ -100,6 +136,8 @@ struct Settling {
     /// telling how large that border is.
     outside: Option<Rect>,
     until: Instant,
+    /// how long it is held after it got there
+    hold: Duration,
     tries: u32,
     /// while the window is still on its way
     mover: Option<Mover>,
@@ -146,8 +184,12 @@ struct Resize {
     line: Line,
     /// the zones in parts of the screen
     zones: Vec<Rect>,
+    /// How far other lines are from their place in the layout.
+    offsets: Vec<Rect>,
     /// between the cursor and the line
     grip: i32,
+    /// where the cursor was, until it moves
+    start: Option<i32>,
     /// how far the windows allow it, in pixels of the monitor
     limits: (i32, i32),
     /// the windows on the monitor, with their zones and their places
@@ -183,6 +225,11 @@ pub struct App {
     /// when the settings file was written
     saved: Option<SystemTime>,
     zoned: HashMap<Window, Zoned>,
+    /// by the name of the monitor
+    adapted: HashMap<String, Adapted>,
+    /// changed their own size or place, and when to look at them
+    resized: HashMap<Window, Instant>,
+    watch: Watch,
     /// where the files of apps with a shortcut are
     known: Known,
     /// the profile whose shortcut started an app, until it has a window
@@ -261,12 +308,12 @@ fn resized_at(place: Rect, (width, height): (i32, i32), x: i32, y: i32) -> Rect 
 }
 
 /// Over the gap between the windows, and a little over the windows if the gap is small.
-fn side_place(side: &Side, area: Rect, space: i32) -> Rect {
-    let at = pixel(side.at, side.upright, area);
+fn side_place(side: &Side, area: Rect, space: i32, moved: (i32, i32, i32)) -> Rect {
+    let at = pixel(side.at, side.upright, area) + moved.0;
     let width = space.max(GRIP);
     let (first, last) = (at - width / 2, at - width / 2 + width);
-    let from = pixel(side.from, !side.upright, area) + space;
-    let to = pixel(side.to, !side.upright, area) - space;
+    let from = pixel(side.from, !side.upright, area) + moved.1 + space;
+    let to = pixel(side.to, !side.upright, area) + moved.2 - space;
     if side.upright {
         Rect::new(first, from, last, to)
     } else {
@@ -288,6 +335,9 @@ impl App {
             settings,
             saved: store::saved(),
             zoned: HashMap::new(),
+            adapted: HashMap::new(),
+            resized: HashMap::new(),
+            watch: Watch::new(main),
             known: store::known(),
             opened: None,
             places: store::places(),
@@ -334,6 +384,7 @@ impl App {
             app.find_zone(window);
         }
         app.show_snapped();
+        app.adapt();
         app.attend();
         app.timer(FRAME_TIMER, Some(LOOK));
         app
@@ -366,6 +417,7 @@ impl App {
                 zones: kept.zones,
                 place: window.place(),
                 before: kept.size,
+                wants: Wants::default(),
             };
             self.zoned.insert(window, zoned);
         }
@@ -444,9 +496,10 @@ impl App {
             self.follow_layout(monitor);
         }
         self.show_snapped();
-        if old.space != self.settings.space {
-            self.snap_again();
+        if old.space != self.settings.space || old.dynamic != self.settings.dynamic {
+            self.snap_again(!self.settings.dynamic);
         }
+        self.adapt();
         self.follow_excluded(&old);
         self.square();
         self.follow_all(&old);
@@ -593,6 +646,7 @@ impl App {
         });
         self.find_zones();
         self.show_snapped();
+        self.adapt();
         self.attend();
     }
 
@@ -677,12 +731,10 @@ impl App {
         follow.retain(|(_, zones)| self.settings.follow && zones.iter().all(|z| *z < count));
         let stay: HashSet<Window> = follow.iter().map(|window| window.0).collect();
         let separate = self.settings.per_desktop;
-        for (window, zones) in follow {
-            self.snap(window, monitor, zones);
-        }
         self.zoned.retain(|window, zoned| {
             zoned.monitor != monitor.name || stay.contains(window) || separate && !window.is_here()
         });
+        self.put_all(monitor, follow.into_iter().map(|window| window.0), true);
         self.show_snapped();
     }
 
@@ -720,21 +772,333 @@ impl App {
         self.show_edges();
     }
 
-    /// Windows in zones follow a change of the gaps.
-    fn snap_again(&mut self) {
-        let windows: Vec<Window> = self.zoned.keys().copied().collect();
-        for window in windows {
-            if let Some(monitor) = window.monitor() {
-                let zones = self.current(window, &monitor);
-                if !window.is_minimized() && !zones.is_empty() {
-                    self.snap(window, &monitor, zones);
+    /// Windows in zones follow a change of the gaps, or of how zones make room.
+    fn snap_again(&mut self, forget: bool) {
+        for monitor in window::monitors() {
+            let windows = self.snapped_on(&monitor).into_iter();
+            self.put_all(&monitor, windows.map(|window| window.0), forget);
+        }
+    }
+
+    /// Puts windows in the zones that they have already, where these are now. What they took more than
+    /// that can be forgotten.
+    fn put_all(&mut self, monitor: &Monitor, windows: impl Iterator<Item = Window>, forget: bool) {
+        let windows: Vec<Window> = windows.filter(|window| window.exists()).collect();
+        for window in &windows {
+            if let Some(zoned) = self.zoned.get_mut(window).filter(|_| forget) {
+                zoned.wants = Wants::default();
+            }
+            self.full.remove(window);
+        }
+        self.arrange(monitor, &windows);
+    }
+
+    /// If zones make room for windows on this monitor. The zones of a canvas have no lines in common.
+    fn is_dynamic(&self, monitor: &Monitor) -> bool {
+        let layout = self.settings.layout(&monitor.name);
+        self.settings.dynamic
+            && self.settings.snapping
+            && layout.is_some_and(|layout| !layout.is_canvas())
+    }
+
+    /// The windows that count for the zones of this monitor, always in the same order.
+    fn in_zones(&self, monitor: &Monitor) -> Vec<(Window, Vec<usize>)> {
+        let mut windows = self.snapped_on(monitor);
+        windows.retain(|(window, _)| {
+            let is_going = self.is_going(*window);
+            // such as a video over the whole screen, which goes back to its zone after
+            let covers = |place: Rect| place.covers(monitor.full);
+            let is_full = covers(window.place())
+                && !self
+                    .zoned
+                    .get(window)
+                    .is_some_and(|zoned| covers(zoned.place));
+            window.is_visible() && (is_going || !window.is_maximized() && !is_full)
+        });
+        windows.sort_by(|a, b| (&a.1, a.0.0).cmp(&(&b.1, b.0.0)));
+        windows
+    }
+
+    /// This app is moving it right now.
+    fn is_going(&self, window: Window) -> bool {
+        let goes = |settling: &Settling| settling.window == window && settling.mover.is_some();
+        self.settling.iter().any(goes)
+    }
+
+    /// The user or this app is moving windows, so where they are says nothing.
+    fn is_busy(&self) -> bool {
+        self.moving || self.drag.is_some() || self.resize.is_some() || self.sizing.is_some()
+    }
+
+    /// The zones make room for the windows that are in them now, if these are not the same as before.
+    pub fn adapt(&mut self) {
+        if !self.settings.dynamic || self.zoned.is_empty() && self.adapted.is_empty() {
+            return;
+        }
+        for monitor in window::monitors() {
+            let windows = self.in_zones(&monitor);
+            let known = self.adapted.get(&monitor.name);
+            if known.map_or(!windows.is_empty(), |known| known.windows != windows) {
+                self.arrange(&monitor, &[]);
+            }
+        }
+    }
+
+    /// The same, but not while windows are on their way or can still go back. One that closed or is
+    /// minimised does not come back by itself.
+    pub fn adapt_if_still(&mut self) {
+        let is_gone = |window: &Window| !window.is_visible() || window.is_minimized();
+        let mut known = self.adapted.values().flat_map(|adapted| &adapted.windows);
+        let is_still = self.settling.is_empty() && self.resized.is_empty();
+        if !self.is_busy() && (is_still || known.any(|(window, _)| is_gone(window))) {
+            self.adapt();
+        }
+    }
+
+    /// The smallest size that a window in a zone can get, with what it took by itself.
+    fn need(&self, window: Window) -> Need {
+        let Some(zoned) = self.zoned.get(&window) else {
+            return Need::default();
+        };
+        let size = if window.has_sizes() {
+            let (least, wants) = (window.least(), zoned.wants.size);
+            (least.0.max(wants.0), least.1.max(wants.1))
+        } else {
+            let now = window.place();
+            (now.width(), now.height())
+        };
+        Need {
+            zones: zoned.zones.clone(),
+            size,
+            before: zoned.wants.before,
+        }
+    }
+
+    /// Makes the zones fit the windows in them, and puts the windows where their zones are then. The new
+    /// ones are not there yet, and always move.
+    fn arrange(&mut self, monitor: &Monitor, new: &[Window]) {
+        let base = self.base_zones(monitor);
+        let is_dynamic = self.is_dynamic(monitor);
+        let was_moved = self
+            .adapted
+            .remove(&monitor.name)
+            .is_some_and(|adapted| adapted.zones != adapted.base);
+        let mut windows: Vec<Window> = new.to_vec();
+        if is_dynamic || was_moved {
+            let others = self.in_zones(monitor).into_iter().map(|window| window.0);
+            windows.extend(others.filter(|window| !new.contains(window)));
+            windows.sort_by_key(|window| (self.zoned.get(window).map(|z| &z.zones), window.0));
+        }
+        let mut needs: Vec<Need> = windows.iter().map(|window| self.need(*window)).collect();
+        for need in &mut needs {
+            need.zones.retain(|zone| *zone < base.len());
+            // no zone gets larger than the screen
+            need.size.0 = need.size.0.min(monitor.area.width());
+            need.size.1 = need.size.1.min(monitor.area.height());
+        }
+        let zones = match self.settings.layout(&monitor.name).filter(|_| is_dynamic) {
+            Some(layout) => dynamic::adapt(&layout.parts(), &base, monitor.area, &needs),
+            None => base.clone(),
+        };
+        if is_dynamic && zones != base {
+            log(&format!("zones on {} are now {zones:?}", monitor.name));
+        }
+        let mut moves = Vec::new();
+        for (window, need) in windows.iter().zip(&needs) {
+            let Some(zone) = zones::around(&zones, &need.zones) else {
+                continue;
+            };
+            // Some apps have a smallest size that is larger than the zone, such as RuneLite. Then it goes
+            // where it ends up at once, else it is seen to jump there from the edge of the screen.
+            let place = window.in_zone(zone);
+            let size = (
+                place.width().max(need.size.0),
+                place.height().max(need.size.1),
+            );
+            let mut place = zones::fit(place, size.0, size.1, monitor.area);
+            let is_new = new.contains(window);
+            let now = window.place();
+            // one that took its room by itself is there already
+            if !is_new
+                && (now.width(), now.height()) == size
+                && now.covers(zone)
+                && monitor.area.covers(now)
+            {
+                place = now;
+            }
+            let Some(zoned) = self.zoned.get_mut(window) else {
+                continue;
+            };
+            if is_new || !place.is_near(zoned.place, dynamic::NEAR) {
+                zoned.place = place;
+                moves.push((*window, place, is_new));
+            }
+            if zones == base {
+                // a size that fits in the zone says nothing about the next time
+                let fits = zones::around(&base, &need.zones).unwrap_or(zone);
+                let wants = &mut zoned.wants.size;
+                if wants.0 <= fits.width() {
+                    wants.0 = 0;
+                }
+                if wants.1 <= fits.height() {
+                    wants.1 = 0;
                 }
             }
+        }
+        if is_dynamic {
+            let mut windows: Vec<(Window, Vec<usize>)> = windows
+                .iter()
+                .filter_map(|window| Some((*window, self.zoned.get(window)?.zones.clone())))
+                .collect();
+            windows.sort_by(|a, b| (&a.1, a.0.0).cmp(&(&b.1, b.0.0)));
+            let adapted = Adapted {
+                base,
+                zones,
+                windows,
+            };
+            self.adapted.insert(monitor.name.clone(), adapted);
+        }
+        self.show_snapped();
+        for (window, place, is_new) in moves {
+            if is_new || self.is_going(window) || window.place() != place {
+                self.put(window, place);
+            }
+        }
+    }
+
+    /// A window in a zone has another place or size.
+    pub fn on_place(&mut self, window: Window) {
+        let Some(zoned) = self.zoned.get(&window) else {
+            return;
+        };
+        if !self.settings.dynamic || window.place().is_near(zoned.place, dynamic::NEAR) {
+            self.resized.remove(&window);
+            return;
+        }
+        if self.resized.is_empty() {
+            self.timer(ADAPT_TIMER, Some(15));
+        }
+        self.resized.insert(window, Instant::now() + QUIET);
+    }
+
+    pub fn on_adapt(&mut self) {
+        let now = Instant::now();
+        let ready = self.resized.iter().filter(|(_, at)| **at <= now);
+        let ready: Vec<Window> = ready.map(|(window, _)| *window).collect();
+        for window in ready {
+            // while it is held in its place it can still go back
+            if self.is_busy() || self.settling.iter().any(|s| s.window == window) {
+                self.resized.insert(window, now + LATER);
+                continue;
+            }
+            self.resized.remove(&window);
+            if let Some(later) = self.follow_size(window) {
+                self.resized.insert(window, now + later);
+            }
+        }
+        if self.resized.is_empty() {
+            self.timer(ADAPT_TIMER, None);
+        }
+    }
+
+    /// Looks at what an app did to its window in a zone. Gives how long that has to wait, if it does.
+    fn follow_size(&mut self, window: Window) -> Option<Duration> {
+        let zoned = self.zoned.get(&window)?;
+        let mut monitors = window::monitors().into_iter();
+        let monitor = monitors.find(|monitor| monitor.name == zoned.monitor)?;
+        let now = window.place();
+        let is_there = window.exists() && window.is_here() && !window.is_minimized();
+        if !is_there
+            || window.is_maximized()
+            || now.covers(monitor.full)
+            || !self.is_dynamic(&monitor)
+        {
+            return None;
+        }
+        let zone = zones::around(&self.base_zones(&monitor), &zoned.zones)?;
+        match dynamic::change(zoned.place, now) {
+            Change::None => return None,
+            Change::Moved => {
+                // it left its zone, so the others can have the room
+                self.adapt();
+                return None;
+            }
+            Change::Size => {}
+        }
+        let (old, given) = (zoned.wants, zoned.place);
+        let across = dynamic::wish(
+            (old.size.0, old.before.0),
+            given.width(),
+            (now.left, now.right),
+            (zone.left, zone.right),
+        );
+        let down = dynamic::wish(
+            (old.size.1, old.before.1),
+            given.height(),
+            (now.top, now.bottom),
+            (zone.top, zone.bottom),
+        );
+        let (size, before) = ((across.0, down.0), (across.1, down.1));
+        if (size, before) == (old.size, old.before) {
+            // it only got smaller than its zone
+            return None;
+        }
+        let changes = old.changes.filter(|(_, last)| last.elapsed() < IN_A_ROW);
+        let count = changes.map_or(0, |changes| changes.0);
+        if let Some((_, last)) = changes
+            && count >= SIZES
+            && last.elapsed() < TOO_OFTEN
+        {
+            return Some(TOO_OFTEN);
+        }
+        log(&format!(
+            "{}: changed its size, {given:?} to {now:?}",
+            about(window)
+        ));
+        if let Some(zoned) = self.zoned.get_mut(&window) {
+            zoned.place = now;
+            zoned.wants = Wants {
+                size,
+                before,
+                changes: Some((count + 1, Instant::now())),
+            };
+        }
+        self.arrange(&monitor, &[]);
+        if let Some(settling) = self.settling.iter_mut().find(|s| s.window == window) {
+            settling.hold = SETTLE_OWN;
+        }
+        None
+    }
+
+    /// These windows did not get as small as they should. Their app did not say so before.
+    fn follow_refused(&mut self, refused: Vec<(Window, Rect, Rect)>) {
+        for (window, place, now) in refused {
+            let Some(zoned) = self.zoned.get(&window) else {
+                continue;
+            };
+            let mut monitors = window::monitors().into_iter();
+            let monitor = monitors.find(|monitor| monitor.name == zoned.monitor);
+            let Some(monitor) = monitor.filter(|monitor| self.is_dynamic(monitor)) else {
+                continue;
+            };
+            let Some(zoned) = self.zoned.get_mut(&window) else {
+                continue;
+            };
+            if now.width() > place.width() {
+                zoned.wants.size.0 = now.width();
+            }
+            if now.height() > place.height() {
+                zoned.wants.size.1 = now.height();
+            }
+            self.arrange(&monitor, &[]);
         }
     }
 
     fn show_snapped(&mut self) {
         keys::set_snapped(self.zoned.keys().copied().collect());
+        let watched = self.zoned.keys().copied();
+        let watched = watched.filter(|_| self.settings.dynamic).collect();
+        self.watch.set(watched);
         self.square();
         self.show_edges();
     }
@@ -820,7 +1184,7 @@ impl App {
         };
         let place = window.place();
         let near = |a: i32, b: i32| (a - b).abs() <= 3;
-        let zones = self.zones(&monitor);
+        let zones = self.base_zones(&monitor);
         let zone = zones.iter().position(|zone| {
             near(zone.left, place.left)
                 && near(zone.top, place.top)
@@ -834,6 +1198,7 @@ impl App {
                 zones: vec![zone],
                 place,
                 before: None,
+                wants: Wants::default(),
             };
             self.zoned.insert(window, zoned);
         }
@@ -867,6 +1232,7 @@ impl App {
                 continue;
             }
             let parts = layout.parts();
+            let offsets = self.offsets(&monitor);
             let snapped = self.snapped_on(&monitor);
             let windows: Vec<(Window, Rect)> = snapped
                 .iter()
@@ -882,7 +1248,8 @@ impl App {
                 let Some(highest) = Window::highest(&beside) else {
                     continue;
                 };
-                let place = side_place(&side, monitor.area, self.settings.space);
+                let moved = dynamic::side_offset(&parts, &offsets, &side);
+                let place = side_place(&side, monitor.area, self.settings.space, moved);
                 places.push((place, highest));
                 self.edges.push(Edge {
                     monitor: monitor.clone(),
@@ -911,6 +1278,8 @@ impl App {
             return;
         };
         let places = self.zones(&monitor);
+        let mut offsets = self.offsets(&monitor);
+        let moved = dynamic::side_offset(&zones, &offsets, &side).0;
         let windows: Vec<(Window, Vec<usize>, Rect)> = self
             .snapped_on(&monitor)
             .into_iter()
@@ -948,10 +1317,14 @@ impl App {
             monitor.name,
             edge.windows.len()
         ));
+        // where it is now is where it starts from
+        dynamic::forget_line(&mut offsets, &line);
         let outline = self.settings.outline;
         keys::set_outlines(outline);
         self.resize = Some(Resize {
-            grip: cursor - pixel(side.at, side.upright, monitor.area),
+            grip: cursor - pixel(side.at, side.upright, monitor.area) - moved,
+            start: Some(cursor),
+            offsets,
             monitor,
             side: (index, side),
             line,
@@ -980,9 +1353,10 @@ impl App {
         };
         let (least, most) = resize.limits;
         // the windows are as small as they get already
-        if least > most {
+        if least > most || resize.start == Some(cursor) {
             return;
         }
+        resize.start = None;
         let to = (cursor - resize.grip).clamp(least, most);
         if to == pixel(resize.line.at, upright, area) {
             return;
@@ -992,9 +1366,12 @@ impl App {
             .div_euclid(i64::from(size));
         edit::move_line(&mut resize.zones, &mut resize.line, part as i32);
         let places = Layout::Custom(resize.zones.clone()).zones(area, space);
+        let places = dynamic::with_offsets(&places, &resize.offsets);
         let (handle, side) = &mut resize.side;
         side.at = resize.line.at;
-        self.handles.follow(*handle, side_place(side, area, space));
+        let moved = dynamic::side_offset(&resize.zones, &resize.offsets, side);
+        self.handles
+            .follow(*handle, side_place(side, area, space, moved));
         for ((window, chosen, place), mover) in resize.windows.iter_mut().zip(&resize.movers) {
             if let Some(new) = zones::around(&places, chosen)
                 && new != *place
@@ -1055,14 +1432,26 @@ impl App {
             mover.finish();
             log(&format!("{}: {}", about(*window), mover.about()));
         }
-        let (monitor, zones) = (resize.monitor, resize.zones);
-        self.change(|settings| settings.resize(&monitor.name, Some(zones)));
-        self.growth = None;
-        for (window, chosen, _) in resize.windows {
-            if window.exists() {
-                self.snap(window, &monitor, chosen);
+        let (monitor, line) = (resize.monitor, resize.line);
+        // the user says how large the windows at this line are
+        for (window, chosen, _) in &resize.windows {
+            let is_at = |zone: &usize| line.before.contains(zone) || line.after.contains(zone);
+            if let Some(zoned) = self.zoned.get_mut(window)
+                && chosen.iter().any(is_at)
+            {
+                let (size, before) = (&mut zoned.wants.size, &mut zoned.wants.before);
+                if line.upright {
+                    (size.0, before.0) = (0, 0);
+                } else {
+                    (size.1, before.1) = (0, 0);
+                }
             }
         }
+        let zones = resize.zones;
+        self.change(|settings| settings.resize(&monitor.name, Some(zones)));
+        self.growth = None;
+        let windows = resize.windows.into_iter().map(|window| window.0);
+        self.put_all(&monitor, windows, false);
     }
 
     /// Goes back to the sizes of the layout.
@@ -1075,9 +1464,7 @@ impl App {
         let snapped = self.snapped_on(&monitor);
         self.change(|settings| settings.resize(&monitor.name, None));
         log(&format!("sizes back on {}", monitor.name));
-        for (window, chosen) in snapped {
-            self.snap(window, &monitor, chosen);
-        }
+        self.put_all(&monitor, snapped.into_iter().map(|window| window.0), true);
     }
 
     /// Changes one setting. The file is read first, so that edits in it stay.
@@ -1102,7 +1489,24 @@ impl App {
         }
     }
 
+    /// The zones with room for the windows in them.
     fn zones(&self, monitor: &Monitor) -> Vec<Rect> {
+        let base = self.base_zones(monitor);
+        // the layout or the screen can have changed since
+        let adapted = self.adapted.get(&monitor.name);
+        match adapted.filter(|adapted| adapted.base == base) {
+            Some(adapted) => adapted.zones.clone(),
+            None => base,
+        }
+    }
+
+    /// How far the sides of these zones are from where the layout has them.
+    fn offsets(&self, monitor: &Monitor) -> Vec<Rect> {
+        dynamic::offsets(&self.base_zones(monitor), &self.zones(monitor))
+    }
+
+    /// The zones as the layout has them.
+    fn base_zones(&self, monitor: &Monitor) -> Vec<Rect> {
         let layout = self.settings.layout(&monitor.name);
         layout.map_or(Vec::new(), |layout| {
             layout.zones(monitor.area, self.settings.space)
@@ -1127,6 +1531,7 @@ impl App {
             place,
             outside: None,
             until: Instant::now() + SETTLE,
+            hold: SETTLE,
             tries: TRIES,
             mover: None,
         });
@@ -1135,6 +1540,7 @@ impl App {
 
     pub fn on_settle(&mut self) {
         let settled: Vec<Window> = self.settling.iter().map(|s| s.window).collect();
+        let mut refused = Vec::new();
         self.settling.retain_mut(|settling| {
             let window = settling.window;
             let late = if settling.mover.is_some() {
@@ -1156,7 +1562,7 @@ impl App {
                     mover.about()
                 ));
                 settling.mover = None;
-                settling.until = Instant::now() + SETTLE;
+                settling.until = Instant::now() + settling.hold;
             }
             window.keep_borderless();
             if let Some(place) = settling.outside {
@@ -1189,6 +1595,7 @@ impl App {
                     settling.place = Some(fit);
                     if let Some(zoned) = self.zoned.get_mut(&window) {
                         zoned.place = fit;
+                        refused.push((window, place, now));
                     }
                 }
                 window.move_to(settling.place.unwrap_or(place));
@@ -1196,6 +1603,7 @@ impl App {
             }
             settling.tries > 0
         });
+        self.follow_refused(refused);
         for window in settled {
             if !self.settling.iter().any(|s| s.window == window)
                 && let Some(full) = self.full.get_mut(&window)
@@ -1220,6 +1628,8 @@ impl App {
         for window in self.met.clone() {
             self.look_at(window);
         }
+        // nothing tells either when a window behind the others closes
+        self.adapt_if_still();
     }
 
     /// The settings, the title or the profile can have changed.
@@ -1287,12 +1697,6 @@ impl App {
         let Some(place) = zones::around(&self.zones(monitor), &chosen) else {
             return;
         };
-        // Some apps have a smallest size that is larger than the zone, such as RuneLite. Then it goes
-        // where it ends up at once, else it is seen to jump there from the edge of the screen.
-        let place = window.in_zone(place);
-        let least = window.least();
-        let (width, height) = (place.width().max(least.0), place.height().max(least.1));
-        let place = zones::fit(place, width, height, monitor.area);
         self.zoned.retain(|window, _| window.exists());
         let before = if self.is_snapped(window) {
             self.zoned.get(&window).and_then(|zoned| zoned.before)
@@ -1307,17 +1711,20 @@ impl App {
             desktop: self.settings.desktop.clone(),
             zones: chosen,
             place,
+            wants: Wants::default(),
         };
         self.zoned.insert(window, zoned);
         self.full.remove(&window);
-        self.show_snapped();
-        self.put(window, place);
+        self.arrange(monitor, &[window]);
+        // it can come from another monitor
+        self.adapt();
     }
 
     fn release(&mut self, window: Window) {
         self.zoned.remove(&window);
         self.settling.retain(|settling| settling.window != window);
         self.show_snapped();
+        self.adapt();
     }
 
     pub fn on_snap(&mut self, direction: Direction, grow: bool) {

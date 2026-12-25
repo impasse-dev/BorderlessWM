@@ -40,6 +40,7 @@ titles.
 | `taskbar only with start` | `off` | |
 | `screen edges` | `on` | Dragging to an edge of the screen snaps |
 | `follow layout` | `on` | Windows go along when the layout changes |
+| `dynamic zones` | `on` | The zones next to a window get smaller when it needs more room. Not for a canvas |
 | `size from before` | `off` | For a window that leaves its zone |
 | `grab and move` | `Win+Middle` | Keys and a mouse button, or `off`. The buttons are `Left`, `Middle`, `Right`, `Mouse4` and `Mouse5` |
 | `resize with the mouse` | `off` | The same, for resizing |

@@ -187,6 +187,10 @@ impl View {
 
     /// What only does something while windows snap.
     fn with_zones(&mut self, ui: &mut Ui, settings: &mut Settings) {
+        card(ui, |ui| {
+            let about = "When an app needs more room, such as for a side panel, the windows next to it shrink";
+            option(ui, "Dynamic zones", about, &mut settings.dynamic);
+        });
         part(ui, "When you drag a window to the edge");
         card(ui, |ui| {
             let about = "Uses your zones. Windows' own edge snapping is paused.";

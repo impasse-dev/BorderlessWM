@@ -537,7 +537,7 @@ impl Window {
         app_of(self.process())
     }
 
-    fn process(self) -> u32 {
+    pub fn process(self) -> u32 {
         let mut process = 0;
         unsafe { GetWindowThreadProcessId(self.hwnd(), Some(&mut process)) };
         process
@@ -695,7 +695,7 @@ impl Window {
         Rect::new(zone.left, zone.top, right, bottom)
     }
 
-    fn is_visible(self) -> bool {
+    pub fn is_visible(self) -> bool {
         unsafe { IsWindowVisible(self.hwnd()) }.as_bool()
     }
 

@@ -24,7 +24,7 @@ one that runs.
 | Black title bars | `DwmSetWindowAttribute` |
 | Moving | `SetWindowPos`, from a thread for each window, so that a slow app does not hold up the others |
 | Shortcuts and dragging | `SetWindowsHookExW` with the low-level keyboard and mouse hooks. They run on their own thread and only post messages |
-| New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, four times a second, for apps that put their border back |
+| New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, four times a second, for apps that put their border back. For dynamic zones it hears about changes of place and size, but only from the apps of windows that are in zones |
 | Zones on the screen | Direct2D and DirectWrite, or GDI if that fails |
 | Sound of an app | The audio sessions of Windows |
 | Looking for a new version | WinHTTP |
@@ -59,6 +59,7 @@ then takes over the windows as they are.
 | `app.rs` | What happens with keys, the mouse and windows |
 | `window.rs` | Other apps' windows: what they are, where they are, and their border |
 | `zones.rs`, `edit.rs` | Layouts, the choice of the next zone, and changes to zones. No Windows functions |
+| `dynamic.rs`, `watch.rs` | Zones that make room for a window, and hearing when one changes its size |
 | `settings.rs`, `store.rs`, `places.rs` | The files next to the app |
 | `keys.rs` | The keyboard and mouse hooks |
 | `shortcut.rs`, `launch.rs` | Shortcuts that open an app: what they start, what else uses the keys, and starting it |
