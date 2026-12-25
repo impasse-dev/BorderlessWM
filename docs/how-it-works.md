@@ -21,7 +21,8 @@ one that runs.
 | For | Windows functions |
 | --- | --- |
 | Borders | `SetWindowLongPtrW` takes the title bar and the frame out of the style of a window. The old style is kept on the window with `SetPropW`, so that a later start can put it back too. A window that leaves room for a frame even then, as browsers do, keeps the invisible frame of Windows, because it draws its own title bar |
-| Black title bars | `DwmSetWindowAttribute` |
+| Black title bars and outlines | `DwmSetWindowAttribute` |
+| Window shadows | `SystemParametersInfoW` with `SPI_SETDROPSHADOW` |
 | Moving | `SetWindowPos`, from a thread for each window, so that a slow app does not hold up the others |
 | Shortcuts and dragging | `SetWindowsHookExW` with the low-level keyboard and mouse hooks. They run on their own thread and only post messages |
 | New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, four times a second, for apps that put their border back. For dynamic zones it hears about changes of place and size, but only from the apps of windows that are in zones |
@@ -37,8 +38,8 @@ or send anything. The mouse hook is only there while the keys of a mouse shortcu
 shortcut has no keys. The only code for the network is the one for [updates](#updates).
 
 Everything is undone when the app quits: borders, title bar colours, the taskbar, sound, the mouse cursor, and
-the snapping of Windows at the edges of the screen. Only automatic hiding of the taskbar stays as you chose it,
-because that is a setting of Windows.
+the snapping of Windows at the edges of the screen. Only automatic hiding of the taskbar and the shadows of
+windows stay as you chose them, because those are settings of Windows.
 
 ## Updates
 
@@ -61,6 +62,7 @@ then takes over the windows as they are.
 | `zones.rs`, `edit.rs` | Layouts, the choice of the next zone, and changes to zones. No Windows functions |
 | `dynamic.rs`, `watch.rs` | Zones that make room for a window, and hearing when one changes its size |
 | `settings.rs`, `store.rs`, `places.rs` | The files next to the app |
+| `outline.rs` | Keeps outlines black when the focus changes, from a thread of its own |
 | `keys.rs` | The keyboard and mouse hooks |
 | `shortcut.rs`, `launch.rs` | Shortcuts that open an app: what they start, what else uses the keys, and starting it |
 | `grab.rs` | Shortcuts with a mouse button, and what the other keys do during a drag |

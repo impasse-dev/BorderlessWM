@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::grab::{Held, Modifier, Series};
 use crate::settings::{Action, Keys, Settings};
 
 /// what the shell calls the apps from the Store, before their names
@@ -112,7 +113,6 @@ impl Known {
     }
 }
 
-const ARROWS: std::ops::RangeInclusive<u32> = 0x25..=0x28;
 const DIGITS: std::ops::RangeInclusive<u32> = 0x30..=0x39;
 
 /// What this app does with the keys already, if it is not the profile with this number.
@@ -123,19 +123,44 @@ pub fn used(settings: &Settings, keys: Keys, profile: Option<usize>) -> Option<S
     if let Some(action) = action {
         return Some(format!("{} uses this one.", action.title()));
     }
-    let held = (keys.win, keys.ctrl, keys.alt, keys.shift);
-    let (win, stretch) = ((true, false, false, false), (true, true, true, false));
-    let fixed = match keys.key {
-        key if ARROWS.contains(&key) && settings.snapping && held == win => "Moving windows",
-        key if ARROWS.contains(&key) && settings.snapping && held == stretch => {
-            "Stretching windows"
-        }
-        key if DIGITS.contains(&key) && held == stretch => "Changing the layout",
+    let held = keys.held();
+    let mut all = Series::ALL.into_iter();
+    let series = all.find(|series| settings.held(*series) == Some(held) && series.has(keys.key));
+    let fixed = match series {
+        Some(Series::Layout) => "Changing the layout",
+        Some(Series::Stretch) if settings.snapping => "Stretching windows",
+        Some(Series::Swap) if settings.snapping => "Swapping windows",
         // X
-        0x58 if settings.rotate && held == (false, false, true, false) => "Rotating windows",
+        _ if settings.rotate && keys.key == 0x58 && held == Held::of(&[Modifier::Alt]) => {
+            "Rotating windows"
+        }
         _ => return opens(settings, keys, profile),
     };
     Some(format!("{fixed} uses this one."))
+}
+
+/// Why these keys cannot be held for all arrow keys or numbers.
+pub fn series_problem(settings: &Settings, series: Series, held: Held) -> Option<String> {
+    if let Some(problem) = series.problem(held) {
+        return Some(problem.into());
+    }
+    let other = match series {
+        Series::Swap => (Series::Stretch, "This one is for stretching windows."),
+        Series::Stretch => (Series::Swap, "This one is for swapping windows."),
+        Series::Layout => {
+            // a single number can be in use, and would go before this
+            let mut actions = Action::ALL.into_iter();
+            let is = |keys: Keys| series.has(keys.key) && keys.held() == held;
+            if let Some(action) = actions.find(|action| settings.keys(*action).is_some_and(is)) {
+                return Some(format!("{} uses one of these.", action.title()));
+            }
+            let mut apps = settings.openers().filter_map(|(_, profile)| profile.keys);
+            return apps
+                .find(|keys| is(*keys))
+                .and_then(|keys| opens(settings, keys, None));
+        }
+    };
+    (settings.held(other.0) == Some(held)).then(|| other.1.into())
 }
 
 /// The other app that these keys open.
@@ -302,13 +327,36 @@ mod tests {
         };
         let action = used(&settings, "Win+Space", None);
         assert_eq!(action.unwrap(), "Fullscreen uses this one.");
-        assert!(used(&settings, "Win+Ctrl+Alt+3", None).is_some());
+        assert!(used(&settings, "Win+Ctrl+3", None).is_some());
+        assert!(used(&settings, "Win+Ctrl+Alt+3", None).is_none());
         assert!(used(&settings, "Win+Alt+3", None).is_none());
         let other = used(&settings, "Win+Alt+G", None);
         assert_eq!(other.unwrap(), "This one opens Game.");
         assert_eq!(used(&settings, "Win+Alt+G", Some(0)), None);
         settings.exclude("Game.exe", true);
         assert_eq!(used(&settings, "Win+Alt+G", None), None);
+    }
+
+    #[test]
+    fn keys_for_arrows_and_numbers_do_one_thing() {
+        let mut settings = Settings::default();
+        let mut game = Profile::new("Game.exe");
+        game.keys = Keys::parse("Win+Alt+3");
+        settings.profiles = vec![game];
+        settings.set_keys(Action::Open, Keys::parse("Win+Shift+5"));
+        let problem = |series, held: &str| {
+            series_problem(&settings, series, Held::parse(held).unwrap()).unwrap_or_default()
+        };
+        assert!(problem(Series::Swap, "Win+Ctrl+Alt").contains("stretching"));
+        assert!(problem(Series::Stretch, "Win+Alt").contains("swapping"));
+        assert!(problem(Series::Stretch, "Win").contains("moving"));
+        assert_eq!(problem(Series::Swap, "Win+Alt"), "");
+        assert_eq!(problem(Series::Stretch, "Win+Ctrl"), "");
+        // the arrow keys and the numbers do not get in each other's way
+        assert_eq!(problem(Series::Layout, "Win+Ctrl+Alt"), "");
+        assert_eq!(problem(Series::Layout, "Win+Alt"), "This one opens Game.");
+        assert!(problem(Series::Layout, "Win+Shift").starts_with("Open"));
+        assert!(problem(Series::Layout, "Shift").contains("a number"));
     }
 
     #[test]

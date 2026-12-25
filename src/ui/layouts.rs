@@ -11,6 +11,7 @@ use super::{
     primary, shorter,
 };
 use crate::edit;
+use crate::grab::Series;
 use crate::settings::{LAYOUT_ORDER, Settings};
 use crate::window::Monitor;
 use crate::zones::{self, Layout};
@@ -230,13 +231,16 @@ impl View {
         };
         let size = vec2(ui.available_width(), 26.0);
         let (line, _) = ui.allocate_exact_size(size, Sense::hover());
-        let (left, combo) = (Align2::LEFT_CENTER, "Win+Ctrl+Alt+Number");
-        let end = keys(ui, left, line.left_center(), combo, 13.0);
-        let about = "switches to the layout with that number. Drag one to change its number.";
-        let (at, font) = (
-            pos2(end + 10.0, line.center().y),
-            FontId::proportional(14.0),
-        );
+        let left = Align2::LEFT_CENTER;
+        let (start, about) = if let Some(held) = self.settings.held(Series::Layout) {
+            let combo = held.text() + "+Number";
+            let end = keys(ui, left, line.left_center(), &combo, 13.0);
+            let about = "switches to the layout with that number. Drag one to change its number.";
+            (end + 10.0, about)
+        } else {
+            (line.left(), "Drag a layout to change its number.")
+        };
+        let (at, font) = (pos2(start, line.center().y), FontId::proportional(14.0));
         ui.painter().text(at, left, about, font, DIM);
         ui.add_space(4.0);
         let picked = self.layout_cards(ui, &monitor);
@@ -247,8 +251,9 @@ impl View {
             }
             Some((number, true)) => {
                 let name = self.settings.layout_name(number);
+                let combo = self.settings.layout_keys(number);
                 if let Some(layout) = &self.settings.layouts[number] {
-                    self.editor = Some(Editor::new(number, layout, name, monitor));
+                    self.editor = Some(Editor::new(number, layout, name, monitor).with(combo));
                 }
             }
             None => {}
@@ -497,7 +502,11 @@ impl View {
             }
         });
         if !is_open {
-            let about = format!("Win + Ctrl + Alt + {number}\nClick to change the number");
+            let about = "Click to change the number";
+            let about = match self.settings.layout_keys(number) {
+                Some(keys) => format!("{keys}\n{about}"),
+                None => about.into(),
+            };
             response
                 .on_hover_text(about)
                 .on_hover_cursor(CursorIcon::PointingHand);
@@ -626,7 +635,9 @@ impl View {
             self.settings.layouts[number] = Some(layout);
             self.save();
         } else if create && let Some(layout) = layout {
-            self.editor = Some(Editor::new(number, layout, name, monitor).unsaved());
+            let editor = Editor::new(number, layout, name, monitor);
+            let combo = self.settings.layout_keys(number);
+            self.editor = Some(editor.with(combo).unsaved());
         } else if !cancel && !shown.should_close() {
             self.new_layout = Some(NewLayout {
                 name,

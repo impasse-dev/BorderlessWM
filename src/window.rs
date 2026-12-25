@@ -2,6 +2,7 @@
 
 use std::ffi::c_void;
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
@@ -42,6 +43,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
 
+use crate::outline;
 use crate::shortcut::{STORE, STORE_FRAME, name_of};
 use crate::zones::{self, Rect};
 
@@ -61,6 +63,11 @@ const BLACK: PCWSTR = w!("BorderlessZones_Black");
 const MENU: PCWSTR = w!("BorderlessZones_Menu");
 /// on a window that draws its own title bar, and has its frame back because it leaves room for that
 const FRAME: PCWSTR = w!("BorderlessZones_Frame");
+/// its outline is black
+const OUTLINE: PCWSTR = w!("BorderlessZones_Outline");
+const BLACK_LINE: u32 = 0;
+/// So that no thread makes one black again while another one gives it back its colour.
+static OUTLINES: Mutex<()> = Mutex::new(());
 /// on a window that was put on top of the others
 const ON_TOP: PCWSTR = w!("BorderlessZones_OnTop");
 /// For the next version of the app: what this one knows about the window, and its zones.
@@ -242,21 +249,27 @@ pub fn cursor_monitor() -> Option<Monitor> {
 
 /// If Windows itself snaps windows that are dragged to an edge of the screen.
 pub fn is_docking() -> bool {
-    let is_on = |setting| {
-        let mut on = BOOL(0);
-        let to = Some((&raw mut on).cast());
-        let no = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
-        unsafe { SystemParametersInfoW(setting, 0, to, no) }.is_ok() && on.as_bool()
-    };
     is_on(SPI_GETWINARRANGING) && is_on(SPI_GETDOCKMOVING)
+}
+
+/// One of the settings of Windows.
+pub fn is_on(setting: SYSTEM_PARAMETERS_INFO_ACTION) -> bool {
+    let mut on = BOOL(0);
+    let to = Some((&raw mut on).cast());
+    let no = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
+    unsafe { SystemParametersInfoW(setting, 0, to, no) }.is_ok() && on.as_bool()
 }
 
 /// Not saved, so it is as the user chose it again after signing in. Settings of this kind differ
 /// in which of the two parameters holds the value, so both do.
 pub fn set_docking(on: bool) {
+    set_on(SPI_SETDOCKMOVING, on);
+}
+
+fn set_on(setting: SYSTEM_PARAMETERS_INFO_ACTION, on: bool) {
     let value = std::ptr::without_provenance_mut(usize::from(on));
     let no = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
-    let _ = unsafe { SystemParametersInfoW(SPI_SETDOCKMOVING, u32::from(on), Some(value), no) };
+    let _ = unsafe { SystemParametersInfoW(setting, u32::from(on), Some(value), no) };
 }
 
 /// The file name of this app.
@@ -938,7 +951,7 @@ impl Window {
 
     /// Gives the place that it keeps. A maximized window still takes the whole screen. Fails for
     /// an app that runs as administrator, unless this one does too.
-    pub fn remove_border(self) -> Option<Rect> {
+    pub fn remove_border(self, black_outline: bool) -> Option<Rect> {
         let window = self.hwnd();
         if unsafe { IsHungAppWindow(window) }.as_bool() {
             return None;
@@ -990,7 +1003,7 @@ impl Window {
             return None;
         }
         if self.own_frame() {
-            self.give_frame_back();
+            self.give_frame_back(black_outline);
         }
         self.keep_borderless();
         self.round(DWMWCP_DONOTROUND.0);
@@ -1029,11 +1042,15 @@ impl Window {
     }
 
     /// With the frame of Windows, that room cannot be seen, and the content goes to the edges.
-    fn give_frame_back(self) {
+    fn give_frame_back(self, black_outline: bool) {
         let known = |name| unsafe { GetPropW(self.hwnd(), name) }.0 as usize as u32;
         let (style, ex_style) = (known(STYLE), known(EX_STYLE));
         let mark = HANDLE(std::ptr::without_provenance_mut(1));
         if unsafe { SetPropW(self.hwnd(), FRAME, Some(mark)) }.is_ok() {
+            if black_outline {
+                // before Windows draws it
+                self.set_black_outline(true);
+            }
             self.set_style(
                 self.style() | style & BORDER,
                 self.ex_style() | ex_style & EX_BORDER,
@@ -1042,7 +1059,7 @@ impl Window {
     }
 
     /// An app can leave that room later. Gives if it did.
-    pub fn check_own_frame(self) -> bool {
+    pub fn check_own_frame(self, black_outline: bool) -> bool {
         if !self.own_frame()
             || self.is_maximized()
             || unsafe { IsHungAppWindow(self.hwnd()) }.as_bool()
@@ -1051,7 +1068,7 @@ impl Window {
         }
         let place = self.place();
         self.set_trim([0; 4]);
-        self.give_frame_back();
+        self.give_frame_back(black_outline);
         self.move_to(place);
         true
     }
@@ -1084,10 +1101,7 @@ impl Window {
     /// Windows 11 there is no such choice. Gives if Windows did it.
     pub fn set_black(self, on: bool) -> bool {
         let window = self.hwnd();
-        let set = |part: DWMWINDOWATTRIBUTE, value: u32| {
-            let size = size_of::<u32>() as u32;
-            unsafe { DwmSetWindowAttribute(window, part, (&raw const value).cast(), size) }
-        };
+        let set = |part, value| self.set_look(part, value);
         // the buttons are light in the dark mode, which an app can also have by itself
         let mut dark = 0u32;
         if on {
@@ -1114,6 +1128,44 @@ impl Window {
         self.has(BLACK)
     }
 
+    /// The thin line that Windows 11 draws around a window with a frame, also if the rest of the frame
+    /// cannot be seen. In black, or in the colour of Windows again.
+    pub fn set_black_outline(self, on: bool) {
+        let _one = OUTLINES.lock();
+        let was = self.has_black_outline();
+        let color = if on {
+            let mark = HANDLE(std::ptr::without_provenance_mut(1));
+            let _ = unsafe { SetPropW(self.hwnd(), OUTLINE, Some(mark)) };
+            BLACK_LINE
+        } else {
+            let _ = unsafe { RemovePropW(self.hwnd(), OUTLINE) };
+            DWMWA_COLOR_DEFAULT
+        };
+        let done = self.set_look(DWMWA_BORDER_COLOR, color).is_ok();
+        if on != was {
+            let how = if on { "black" } else { "normal" };
+            crate::log(&format!("{:x}: {how} outline: {done}", self.0));
+        }
+        if on && !was {
+            outline::soon(self);
+        }
+    }
+
+    /// Asks for it again, if it should be black. Gives if it should, and Windows can do it.
+    pub fn keep_black_outline(self) -> bool {
+        let _one = OUTLINES.lock();
+        self.has_black_outline() && self.set_look(DWMWA_BORDER_COLOR, BLACK_LINE).is_ok()
+    }
+
+    pub fn has_black_outline(self) -> bool {
+        self.has(OUTLINE)
+    }
+
+    fn set_look(self, part: DWMWINDOWATTRIBUTE, value: u32) -> windows::core::Result<()> {
+        let size = size_of::<u32>() as u32;
+        unsafe { DwmSetWindowAttribute(self.hwnd(), part, (&raw const value).cast(), size) }
+    }
+
     /// Gives where Windows puts the window with its invisible border. That is known from before,
     /// as Windows itself is a moment late with it. None for a window that is maximized again, which is
     /// one that still has that size, or that is said to have been maximized.
@@ -1136,6 +1188,9 @@ impl Window {
         let (ex_style, style) = (take(EX_STYLE), take(STYLE));
         let normal = take(NORMAL);
         let _ = take(FRAME);
+        if self.has_black_outline() {
+            self.set_black_outline(false);
+        }
         // only the border, the rest can have changed since
         self.set_style(
             self.style() & !BORDER | style.unwrap_or(0) as u32 & BORDER,

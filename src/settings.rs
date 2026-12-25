@@ -1,6 +1,6 @@
 //! settings.txt, next to the app. Each line is "name = value".
 
-use crate::grab::{Button, Grab, Held, Modifier};
+use crate::grab::{Button, Grab, Held, Modifier, Series};
 use crate::zones::{Layout, Overlap, Rect};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +33,10 @@ impl Keys {
     pub fn is_usable(self) -> bool {
         let alone = matches!(self.key, 0x70..=0x87 | 0x13 | 0x91);
         key_name(self.key).is_some() && (self.win || self.ctrl || self.alt || alone)
+    }
+
+    pub fn held(self) -> Held {
+        Held([self.win, self.ctrl, self.alt, self.shift])
     }
 
     pub fn name(self) -> String {
@@ -409,8 +413,8 @@ fn color_text(color: Option<u32>) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub shortcuts: Shortcuts,
-    /// swap the active window with the one in the next zone, with an arrow key
-    pub swap: Option<Held>,
+    /// what is held for each of the shortcuts with all arrow keys or numbers
+    pub series: [Option<Held>; Series::ALL.len()],
     /// the user has seen the introduction
     pub introduced: bool,
     /// starts without the window of the app
@@ -426,6 +430,8 @@ pub struct Settings {
     pub square: bool,
     /// title bars and frames that cannot be removed
     pub black_bars: bool,
+    /// the line that Windows 11 draws around windows that keep their frame, else in its own colour
+    pub black_outline: bool,
     /// the window that is dragged lets the zones show through
     pub see_through: bool,
     pub colors: Colors,
@@ -512,7 +518,7 @@ impl Default for Settings {
         ];
         Self {
             shortcuts: standard_shortcuts(),
-            swap: Some(Held::standard_swap()),
+            series: Series::ALL.map(|series| Some(series.standard())),
             introduced: true,
             start_minimized: false,
             snapping: true,
@@ -521,6 +527,7 @@ impl Default for Settings {
             reopen: false,
             square: true,
             black_bars: true,
+            black_outline: false,
             see_through: false,
             colors: Colors::default(),
             administrator: false,
@@ -598,6 +605,9 @@ impl Settings {
         if settings.size == settings.drag {
             settings.size = None;
         }
+        if settings.held(Series::Stretch) == settings.held(Series::Swap) {
+            settings.series[Series::Stretch as usize] = None;
+        }
         (settings, bad)
     }
 
@@ -659,6 +669,12 @@ impl Settings {
                 "" => None,
                 _ => Some(Keys::parse(value)?),
             };
+        } else if let Some(series) = Series::ALL.into_iter().find(|series| series.name() == name) {
+            self.series[series as usize] = if value.eq_ignore_ascii_case("off") {
+                None
+            } else {
+                Some(Held::parse(value).filter(|held| series.problem(*held).is_none())?)
+            };
         } else if let Some(name) = name.strip_prefix(NAME) {
             self.names[number(name)?] = Some(value.to_owned()).filter(|name| !name.is_empty());
         } else if let Some(name) = name.strip_prefix(MONITOR) {
@@ -678,15 +694,6 @@ impl Settings {
                 // was on for everyone before
                 "restore size" => {}
                 "size from before" => self.restore = on()?,
-                "swap windows" => {
-                    self.swap = if value.eq_ignore_ascii_case("off") {
-                        None
-                    } else {
-                        let held = Held::parse(value)?;
-                        Some(held).filter(|held| held.swap_problem().is_none())?;
-                        Some(held)
-                    };
-                }
                 "grab and move" => {
                     self.drag = match value.to_ascii_lowercase().as_str() {
                         "off" => None,
@@ -720,6 +727,13 @@ impl Settings {
                 "reopen in last zone" => self.reopen = on()?,
                 "square corners" => self.square = on()?,
                 "black title bars" => self.black_bars = on()?,
+                "outline" => {
+                    self.black_outline = match value.to_ascii_lowercase().as_str() {
+                        "black" => true,
+                        "native" => false,
+                        _ => return None,
+                    }
+                }
                 "see through while dragging" => self.see_through = on()?,
                 // only in 0.32.1, and most apps did not let it work
                 "cut off own frames" => {}
@@ -788,6 +802,8 @@ impl Settings {
              square corners = {}\n\
              # only the ones that cannot be removed\n\
              black title bars = {}\n\
+             # around browsers and other apps that keep their frame: native or black\n\
+             outline = {}\n\
              see through while dragging = {}\n\
              run as administrator = {}\n\
              # light, dark or auto for the mode of Windows\n\
@@ -824,7 +840,7 @@ impl Settings {
              # pixels around zones\n\
              space = {}\n\
              \n\
-             # Win+Ctrl+Alt+number changes the layout: columns, rows, grid, priority, zones or canvas.\n\
+             # the layouts are columns, rows, grid, priority, zones or canvas.\n\
              # \"columns 3\" is three equal columns, \"columns 25 50 25\" gives their sizes.\n",
             on(self.introduced),
             on(self.start_minimized),
@@ -839,6 +855,11 @@ impl Settings {
             on(self.reopen),
             on(self.square),
             on(self.black_bars),
+            if self.black_outline {
+                "black"
+            } else {
+                "native"
+            },
             on(self.see_through),
             on(self.administrator),
             match self.colors.light {
@@ -888,9 +909,11 @@ impl Settings {
             text += format!("{SHORTCUT}{} = {keys}", action.name()).trim_end();
             text += "\n";
         }
-        text += "# with the arrow keys\n";
-        let swap = self.swap.map_or("off".into(), Held::text);
-        text += &format!("swap windows = {swap}\n");
+        text += "# the keys to hold with the arrow keys, or with a number for the layout. Or off\n";
+        for series in Series::ALL {
+            let held = self.held(series).map_or("off".into(), Held::text);
+            text += &format!("{} = {held}\n", series.name());
+        }
         text +=
             "\n# what an app gets when it opens: profile = RuneLite.exe | borderless | zone 2\n";
         for profile in &self.profiles {
@@ -939,7 +962,16 @@ impl Settings {
         self.shortcuts[action as usize]
     }
 
-    /// Takes the keys from any other action.
+    pub fn held(&self, series: Series) -> Option<Held> {
+        self.series[series as usize]
+    }
+
+    /// For the user, such as "Win + Ctrl + 3".
+    pub fn layout_keys(&self, number: usize) -> Option<String> {
+        let held = self.held(Series::Layout)?;
+        Some(format!("{} + {number}", held.name()))
+    }
+
     /// The profiles with a shortcut that opens their app, and their numbers.
     pub fn openers(&self) -> impl Iterator<Item = (usize, &Profile)> {
         let works = |profile: &Profile| {
@@ -949,6 +981,7 @@ impl Settings {
         profiles.filter(move |(_, profile)| works(profile))
     }
 
+    /// Takes the keys from any other action.
     pub fn set_keys(&mut self, action: Action, keys: Option<Keys>) {
         for old in &mut self.shortcuts {
             if *old == keys {
@@ -1186,7 +1219,7 @@ mod tests {
             ..Profile::new("c.exe")
         });
         settings.set_keys(Action::Fill, Keys::parse("Win+B"));
-        settings.swap = Held::parse("Ctrl+Shift");
+        settings.series = ["Ctrl+Shift", "Win+Shift", "Alt"].map(Held::parse);
         assert_eq!(settings.keys(Action::Border), None);
         settings.layouts[7] = Layout::parse("columns 25 50 25");
         settings.layouts[6] = None;
@@ -1205,6 +1238,7 @@ mod tests {
         settings.reopen = true;
         settings.square = false;
         settings.black_bars = false;
+        settings.black_outline = true;
         settings.see_through = true;
         settings.administrator = true;
         settings.colors.light = Some(false);
@@ -1368,28 +1402,54 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_that_swap() {
-        let swap = |text: &str| {
+    fn the_keys_for_arrows_and_numbers() {
+        let read = |text: &str| {
             let (settings, bad) = Settings::parse(text);
-            (settings.swap.map(Held::text), bad.len())
+            let held = settings
+                .series
+                .map(|held| held.map_or("off".into(), Held::text));
+            (held.join(" "), bad.len())
         };
-        let usual = Some("Win+Alt".to_owned());
-        // a file from before it was there
-        assert_eq!(swap("snapping = on"), (usual.clone(), 0));
-        assert_eq!(swap("swap windows = off"), (None, 0));
-        assert_eq!(
-            swap("swap windows = shift + win"),
-            (Some("Win+Shift".into()), 0)
+        let same = |text: &str, held: &str, bad: usize| {
+            assert_eq!(read(text), (held.to_owned(), bad), "{text}");
+        };
+        let usual = "Win+Alt Win+Ctrl+Alt Win+Ctrl";
+        // a file from before they were there
+        same("snapping = on", usual, 0);
+        same("swap windows = off", "off Win+Ctrl+Alt Win+Ctrl", 0);
+        same(
+            "swap windows = shift + win",
+            "Win+Shift Win+Ctrl+Alt Win+Ctrl",
+            0,
         );
-        for bad in ["Win", "Win+Ctrl+Alt", "Shift", "", "Win+A"] {
-            let text = format!("swap windows = {bad}");
-            assert_eq!(swap(&text), (usual.clone(), 1), "{bad}");
+        same(
+            "change layout = Win+Ctrl+Alt",
+            "Win+Alt Win+Ctrl+Alt Win+Ctrl+Alt",
+            0,
+        );
+        same("change layout = Win", "Win+Alt Win+Ctrl+Alt Win", 0);
+        // one arrow key cannot do two things
+        same(
+            "swap windows = Win+Ctrl+Alt",
+            "Win+Ctrl+Alt off Win+Ctrl",
+            0,
+        );
+        let other = "swap windows = Win+Ctrl+Alt\nstretch windows = Win+Alt";
+        same(other, "Win+Ctrl+Alt Win+Alt Win+Ctrl", 0);
+        for name in ["swap windows", "stretch windows", "change layout"] {
+            for bad in ["Shift", "", "Win+A"] {
+                same(&format!("{name} = {bad}"), usual, 1);
+            }
         }
+        same("stretch windows = Win", usual, 1);
         let off = Settings {
-            swap: None,
+            series: [None; 3],
             ..Settings::default()
         };
+        assert_eq!(off.layout_keys(3), None);
         assert_eq!(Settings::parse(&off.text()), (off, vec![]));
+        let keys = Settings::default().layout_keys(3);
+        assert_eq!(keys.unwrap(), "Win + Ctrl + 3");
     }
 
     #[test]

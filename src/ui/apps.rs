@@ -847,7 +847,10 @@ impl View {
                 .rect(rect, 5.0, clear, edge, StrokeKind::Inside);
             let name = self.settings.layout_name(number);
             let response = response
-                .on_hover_text(format!("{name}\nWin + Ctrl + Alt + {number}"))
+                .on_hover_text(match self.settings.layout_keys(number) {
+                    Some(keys) => format!("{name}\n{keys}"),
+                    None => name,
+                })
                 .on_hover_cursor(CursorIcon::PointingHand);
             if response.clicked() {
                 chosen = Some(number);

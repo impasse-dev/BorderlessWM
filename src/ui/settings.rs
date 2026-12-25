@@ -14,8 +14,8 @@ use super::{
     DIM, LINE, Page, TEXT, View, bare_icon, card, icons, line, main_window, paint_icon, primary,
     scroll, switch, tell,
 };
-use crate::grab::{Grab, Held, Modifier, Roles};
-use crate::keys::{direction, record};
+use crate::grab::{Grab, Modifier, Roles, Series};
+use crate::keys::record;
 use crate::settings::{Action, Colors, Keys, Profile, Settings, standard_shortcuts};
 use crate::theme::{self, Strength, Theme};
 use crate::update::{self, Stage};
@@ -27,8 +27,8 @@ use crate::{RECORDS, admin, shortcut, snapbar, startup, store};
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
     Action(Action),
-    /// with an arrow key
-    Swap,
+    /// with all arrow keys or numbers
+    Series(Series),
     /// with the mouse
     Drag,
     Size,
@@ -80,14 +80,12 @@ const GLOBAL: [(Action, &str); 3] = [
     ),
     (Action::Open, ""),
 ];
-const KEYBOARD: [(&str, &str); 5] = [
+const KEYBOARD: [(&str, &str); 3] = [
     ("Move to the next zone", "Win + arrow keys"),
     (
         "Minimise from the lowest zone",
         "Win + down, and up to undo",
     ),
-    ("Stretch over more zones", "Win + Ctrl + Alt + arrow keys"),
-    ("Change the layout", "Win + Ctrl + Alt + number"),
     ("Next window in the same zone", "Win + PgUp or PgDn"),
 ];
 const MOUSE: [(&str, &str); 3] = [
@@ -98,6 +96,15 @@ const MOUSE: [(&str, &str); 3] = [
     ("Resize windows together", "Drag the edge between them"),
     ("Back to the sizes of the layout", "Double-click that edge"),
 ];
+
+fn series_hint(series: Series) -> &'static str {
+    if series == Series::Layout {
+        "Hold the keys, then press a number."
+    } else {
+        "Hold the keys, then press an arrow key."
+    }
+}
+
 /// The name of the settings below it.
 fn part(ui: &mut Ui, name: &str) {
     ui.add_space(8.0);
@@ -294,6 +301,27 @@ impl View {
             option(ui, name, about, &mut settings.square);
             let about = "Only the ones that cannot be removed";
             option(ui, "Black title bars", about, &mut settings.black_bars);
+            // Windows keeps this one, and it can change there too
+            let was = snapbar::has_shadows();
+            let mut shadows = was;
+            let about = "This is Windows' own setting for all apps, so it also stays when you quit";
+            option(ui, "Window shadows", about, &mut shadows);
+            if shadows != was {
+                snapbar::set_shadows(shadows);
+            }
+            let about = "The thin line around browsers and other apps with their own title bar";
+            item(ui, "Outline", about, |ui| {
+                let name = |black| if black { "Black" } else { "Native" };
+                ComboBox::from_id_salt("outline")
+                    .width(130.0)
+                    .selected_text(name(settings.black_outline))
+                    .show_ui(ui, |ui| {
+                        for black in [false, true] {
+                            let now = &mut settings.black_outline;
+                            ui.selectable_value(now, black, name(black));
+                        }
+                    });
+            });
         });
         part(ui, "Taskbar");
         card(ui, |ui| {
@@ -399,7 +427,7 @@ impl View {
         card(ui, |ui| {
             let about = "It waits next to the clock";
             option(ui, "Start with Windows", about, &mut on);
-            item(ui, "Introduction", "The three things to know", |ui| {
+            item(ui, "Introduction", "The first steps", |ui| {
                 self.welcome |= ui.button("Show again").clicked();
             });
         });
@@ -569,13 +597,15 @@ impl View {
             for (action, about) in ACTIVE_WINDOW {
                 self.shortcut(ui, settings, action, about);
             }
-            self.swap(ui, settings);
+            self.series(ui, settings, Series::Swap);
+            self.series(ui, settings, Series::Stretch);
         });
         part(ui, "Global");
         card(ui, |ui| {
             for (action, about) in GLOBAL {
                 self.shortcut(ui, settings, action, about);
             }
+            self.series(ui, settings, Series::Layout);
         });
         part(ui, "Open an app");
         card(ui, |ui| {
@@ -598,11 +628,11 @@ impl View {
             }
         });
         let standard = standard_shortcuts();
-        let swap = Some(Held::standard_swap());
-        let is_standard = settings.shortcuts == standard && settings.swap == swap;
+        let series = Series::ALL.map(|series| Some(series.standard()));
+        let is_standard = settings.shortcuts == standard && settings.series == series;
         if !is_standard && ui.button("Reset shortcuts").clicked() {
             settings.shortcuts = standard;
-            settings.swap = swap;
+            settings.series = series;
         }
         ui.add_space(8.0);
         card(ui, |ui| {
@@ -614,19 +644,19 @@ impl View {
         });
     }
 
-    /// The one that swaps windows, which has all arrow keys.
-    fn swap(&mut self, ui: &mut Ui, settings: &mut Settings) {
+    /// One with all arrow keys or numbers.
+    fn series(&mut self, ui: &mut Ui, settings: &mut Settings, series: Series) {
         rule(ui);
-        let about = if settings.snapping {
-            "It trades places with the window in that zone"
-        } else {
-            "Only works while snapping is on"
+        let about = match series {
+            Series::Layout => "Of the monitor with the mouse",
+            _ if !settings.snapping => "Only works while snapping is on",
+            Series::Swap => "It trades places with the window in that zone",
+            Series::Stretch => "The window grows in the direction of the arrow",
         };
-        let texts = ("Swap with the next zone", about);
-        let now = settings.swap;
-        let now = now.map(|held| format!("{} + arrows", held.name()));
-        if self.recorder(ui, Target::Swap, texts, now) {
-            settings.swap = None;
+        let now = settings.held(series);
+        let now = now.map(|held| format!("{} + {}", held.name(), series.end()));
+        if self.recorder(ui, Target::Series(series), (series.title(), about), now) {
+            settings.series[series as usize] = None;
         }
     }
 
@@ -644,7 +674,7 @@ impl View {
         Some(keys)
     }
 
-    /// The same, if they can be used for anything but an arrow key.
+    /// The same, if they can be used for anything but all arrow keys or numbers.
     fn heard(&mut self, ui: &Ui) -> Option<Keys> {
         let keys = self.pressed(ui)?;
         if keys.is_usable() {
@@ -680,20 +710,19 @@ impl View {
                     self.stop_recording();
                 }
             }
-            Some(Target::Swap) => {
+            Some(Target::Series(series)) => {
                 let Some(keys) = self.pressed(ui) else {
                     return;
                 };
-                let held = Held([keys.win, keys.ctrl, keys.alt, keys.shift]);
-                let note = if direction(keys.key).is_none() {
-                    Some("Hold the keys, then press an arrow key.")
+                let note = if series.has(keys.key) {
+                    shortcut::series_problem(settings, series, keys.held())
                 } else {
-                    held.swap_problem()
+                    Some(series_hint(series).into())
                 };
-                if let Some(note) = note {
-                    self.recording.note = Some(note.into());
+                if note.is_some() {
+                    self.recording.note = note;
                 } else {
-                    settings.swap = Some(held);
+                    settings.series[series as usize] = Some(keys.held());
                     self.stop_recording();
                 }
             }
@@ -820,7 +849,7 @@ impl View {
         self.recording.shown |= recording;
         let hint = match target {
             Target::Drag | Target::Size => Some("Hold the keys, then press a mouse button."),
-            Target::Swap => Some("Hold the keys, then press an arrow key."),
+            Target::Series(series) => Some(series_hint(series)),
             _ => None,
         };
         let note = self.recording.note.clone();

@@ -14,7 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::grab::{Button, Grab, Held, Modifier};
+use crate::grab::{Button, Grab, Held, Modifier, Series};
 use crate::settings::{Action, GRAVE, Keys, Settings};
 use crate::window::{self, Window};
 use crate::zones::Direction;
@@ -66,8 +66,8 @@ static MAIN: AtomicIsize = AtomicIsize::new(0);
 static SHORTCUTS: [AtomicU32; Action::ALL.len()] = [const { AtomicU32::new(0) }; _];
 /// those that open an app
 static APPS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-/// the keys that swap windows with an arrow key, as their marks, or 0 when it is off
-static SWAPS: AtomicU32 = AtomicU32::new(0);
+/// what is held with the arrow keys or the numbers, as the marks of the keys, or 0 when it is off
+static SERIES: [AtomicU32; Series::ALL.len()] = [const { AtomicU32::new(0) }; _];
 static SNAPPING: AtomicBool = AtomicBool::new(false);
 static ONLY_BORDERLESS: AtomicBool = AtomicBool::new(false);
 /// apps that are never moved
@@ -125,7 +125,9 @@ pub fn apply(settings: &Settings) {
         let keys = settings.openers().filter_map(|(_, profile)| profile.keys);
         *apps = keys.map(code_of).collect();
     }
-    SWAPS.store(settings.swap.map_or(0, marks), Relaxed);
+    for (to, held) in SERIES.iter().zip(settings.series) {
+        to.store(held.map_or(0, marks), Relaxed);
+    }
     SNAPPING.store(settings.snapping, Relaxed);
     ONLY_BORDERLESS.store(settings.only_borderless, Relaxed);
     for (to, grab) in GRABS.iter().zip([settings.drag, settings.size]) {
@@ -298,9 +300,16 @@ fn wanted(key: &KBDLLHOOKSTRUCT) -> Option<(u32, usize)> {
     if APPS.lock().is_ok_and(|apps| apps.contains(&(code | held))) {
         return Some((APP, (code | held) as usize));
     }
-    let arrow = direction(code).is_some();
-    let swaps = held != 0 && held == SWAPS.load(Relaxed);
-    if arrow && (held == WIN || held == WIN | CTRL | ALT || swaps) {
+    let is = |series: Series| {
+        held != 0 && series.has(code) && held == SERIES[series as usize].load(Relaxed)
+    };
+    let message = match direction(code) {
+        Some(_) if held == WIN => Some(SNAP),
+        _ if is(Series::Swap) => Some(SWAP),
+        _ if is(Series::Stretch) => Some(GROW),
+        _ => None,
+    };
+    if let Some(message) = message {
         // the window that is active now can be the desktop, or of an excluded app
         let up = VIRTUAL_KEY(code as u16) == VK_UP;
         if up && held == WIN && SNAPPING.load(Relaxed) && is_lowered() {
@@ -311,17 +320,13 @@ fn wanted(key: &KBDLLHOOKSTRUCT) -> Option<(u32, usize)> {
             && window.is_app()
             && (window.is_borderless() || !ONLY_BORDERLESS.load(Relaxed))
             && !is_never(window);
-        let message = match held {
-            WIN => SNAP,
-            _ if swaps => SWAP,
-            _ => GROW,
-        };
         return ours.then_some((message, code as usize));
     }
-    match (held, digit) {
-        (keys, Some(digit)) if keys == WIN | CTRL | ALT => return Some((LAYOUT, digit as usize)),
-        (WIN, _) => {}
-        _ => return None,
+    if let Some(digit) = digit.filter(|_| is(Series::Layout)) {
+        return Some((LAYOUT, digit as usize));
+    }
+    if held != WIN {
+        return None;
     }
     let page = VIRTUAL_KEY(code as u16);
     if page != VK_PRIOR && page != VK_NEXT {

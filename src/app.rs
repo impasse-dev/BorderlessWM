@@ -379,6 +379,9 @@ impl App {
             if window.is_black() {
                 window.set_black(false);
             }
+            if window.has_black_outline() {
+                window.set_black_outline(false);
+            }
             app.meet(window, false);
             app.dress(window);
             app.find_zone(window);
@@ -1655,8 +1658,9 @@ impl App {
         }
         for window in self.met.clone() {
             let is_held = self.settling.iter().any(|s| s.window == window);
-            if !is_held && !self.is_busy() && window.check_own_frame() {
+            if !is_held && !self.is_busy() && window.check_own_frame(self.settings.black_outline) {
                 log(&format!("{}: keeps its own title bar", about(window)));
+                self.color(window);
                 // the change of its frame can move it
                 let place = self.zoned.get(&window).map(|zoned| zoned.place);
                 if let Some(place) = place {
@@ -2429,7 +2433,7 @@ impl App {
     }
 
     fn remove_border(&mut self, window: Window) -> Option<Rect> {
-        let place = window.remove_border();
+        let place = window.remove_border(self.settings.black_outline);
         if place.is_some() {
             self.refused.remove(&window);
         } else {
@@ -2445,7 +2449,7 @@ impl App {
             return false;
         }
         if window.is_borderless() {
-            return self.framed.contains_key(&window);
+            return self.framed.contains_key(&window) && !window.keeps_frame();
         }
         let Some(app) = window.app().filter(|_| window.has_caption()) else {
             return false;
@@ -2463,8 +2467,21 @@ impl App {
         kept || self.refused.contains(&window)
     }
 
-    /// Gives the title bar the colour that it should have now.
+    /// Gives the title bar and the outline the colour that they should have now.
     fn color(&mut self, window: Window) {
+        // both are about the same line around the window, so this goes first when it is turned off
+        let outline = self.settings.black_outline && window.keeps_frame();
+        if !outline && window.has_black_outline() {
+            window.set_black_outline(false);
+        }
+        self.color_bar(window);
+        // again each time, because an app can choose a colour too
+        if outline {
+            window.set_black_outline(true);
+        }
+    }
+
+    fn color_bar(&mut self, window: Window) {
         let on = self.wants_black(window);
         if on == self.black.contains(&window) {
             return;

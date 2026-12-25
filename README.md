@@ -17,9 +17,12 @@ opens.
 ## Why use it
 
 - **Nothing around your windows.** One shortcut takes the border off a window, and another one off all of them.
-- **Your own zones.** Pick a ready-made layout or draw one, and move windows between its zones.
-- **Apps open where you want them.** A profile gives an app its zone, its size or the full screen each time,
-  and can have a shortcut that opens the app.
+- **Your own zones.** Pick a ready-made layout or draw one. Move a window to another zone, or swap two windows.
+- **Zones make room.** When an app makes its window larger, such as to open a panel at its side, the windows next to it
+  shrink, and go back after. This is called [dynamic zones](docs/guide.md#dynamic-zones), and can be turned off.
+- **Apps open where you want them.** A profile gives an app its zone, its size or the full screen each time.
+- **A shortcut for each app.** It [opens the app](docs/guide.md#a-shortcut-that-opens-an-app), or brings it to the
+  front if it is already open.
 - **It leaves apps alone.** It only uses functions that Windows offers to every program, and puts no code in other
   apps. Quitting puts every border back.
 - **Small and private.** One file without an installer. It only goes online to look for a new version on GitHub, sends
@@ -36,10 +39,12 @@ opens.
 | **Win + Q** | Close the active window |
 | **Win + arrow keys** | Move the window to the next zone. Down minimises it from the lowest one |
 | **Win + Alt + arrow keys** | Swap the window with the one in the next zone |
+| **Win + Ctrl + number** | Change the layout |
 | **Win + middle mouse button** | Drag a window from anywhere inside it, to a zone |
 | **Win + Shift + `** | Open the app's window |
 
 You can also drag a window to an edge of the screen, and drag the edge between two windows to resize both.
+You can choose other shortcuts in Settings > Shortcuts, and other keys and buttons for dragging in Settings > Mouse.
 [The guide](docs/guide.md) has all shortcuts and options.
 
 ## The tray menu
@@ -70,9 +75,13 @@ A layout is a set of zones. Use one of the ready-made ones, or draw your own ove
    [build the app](#build) yourself.
 2. Put `BorderlessWM.exe` in a folder of its own. It keeps its settings there.
 3. Open it. A short introduction shows the first steps, and an icon appears next to the clock.
+4. Choose a layout, and press Win + arrow keys to move a window through its zones.
 
-From then on the app looks for new releases once a day, and tells you when there is one. It does not download or install
-anything by itself. You can turn this off in Settings > General. [Updates](docs/guide.md#updates) has the details.
+![The introduction, with the first steps](docs/images/introduction.png)
+
+From then on the app looks for new releases once a day. If there is one, a screen shows what is new and how to put it
+in. The app does not download or install anything by itself. You can turn this off in Settings > General.
+[Updates](docs/guide.md#updates) has the details.
 
 Windows may warn you the first time, because the app is not signed. To remove the app, turn off "Start with
 Windows" if you turned it on, quit it and delete its folder.
@@ -81,7 +90,9 @@ Windows" if you turned it on, quit it and delete its folder.
 
 - It is used on Windows 11 with one monitor. Several monitors are only tested with pretend ones, and Windows 10 is
   not tested.
-- Some apps, such as many browsers, draw their own title bar and can keep a part of it. A profile can trim that off.
+- Some apps, such as many browsers, draw their own title bar. That bar stays, because it is a part of the app, but the
+  window still fills its zone to the edges.
+- Every app has a smallest size. If the windows in a layout need more room than the screen has, they overlap.
 - To change apps that run as administrator, BorderlessWM has to run as administrator too. There is a setting for it.
 
 ## Documentation

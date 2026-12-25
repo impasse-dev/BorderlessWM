@@ -41,6 +41,8 @@ pub struct Editor {
     pub name: String,
     pub zones: Vec<zones::Rect>,
     pub monitor: Monitor,
+    /// its shortcut, or nothing
+    keys: String,
     exists: bool,
     /// a canvas, where zones can be over each other
     pub free: bool,
@@ -60,6 +62,7 @@ impl Editor {
             name,
             zones: layout.parts(),
             monitor,
+            keys: String::new(),
             exists: true,
             free: layout.is_canvas(),
             placed: 0,
@@ -73,6 +76,11 @@ impl Editor {
                 Vec::new()
             },
         }
+    }
+
+    pub fn with(self, keys: Option<String>) -> Self {
+        let keys = keys.unwrap_or_default();
+        Self { keys, ..self }
     }
 
     /// Of a layout that is not in the settings yet.
@@ -194,9 +202,7 @@ impl Editor {
                             .margin(vec2(8.0, 6.0))
                             .char_limit(40),
                     );
-                    ui.label(
-                        RichText::new(format!("Win + Ctrl + Alt + {}", self.number)).color(DIM),
-                    );
+                    ui.label(RichText::new(&self.keys).color(DIM));
                 });
                 if self.free {
                     self.free_controls(ui);

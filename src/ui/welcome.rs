@@ -5,8 +5,8 @@ use eframe::egui::{
     UiBuilder, Vec2, pos2, vec2,
 };
 
-use super::{ACCENT, CARD, DIM, LINE, Page, TEXT, View, icons, keys, paint_icon, primary};
-use crate::grab::Grab;
+use super::{ACCENT, CARD, DIM, LINE, Page, TEXT, View, icons, keys, paint_icon, primary, scroll};
+use crate::grab::{Grab, Series};
 use crate::settings::Action;
 
 const SCREEN: Vec2 = vec2(224.0, 126.0);
@@ -73,65 +73,117 @@ fn picture(ui: &Ui, screen: Rect, step: usize) {
     }
 }
 
+/// Three cards next to each other, with what `add` puts on each.
+fn cards(ui: &mut Ui, height: f32, mut add: impl FnMut(&mut Ui, usize, Rect)) {
+    let width = (ui.available_width() - 28.0) / 3.0;
+    let (all, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    for index in 0..3 {
+        let left = all.left() + index as f32 * (width + 14.0);
+        let rect = Rect::from_min_size(pos2(left, all.top()), vec2(width, height));
+        let line = Stroke::new(1.0, LINE);
+        ui.painter().rect(rect, 8.0, CARD, line, StrokeKind::Inside);
+        add(ui, index, rect);
+    }
+}
+
 impl View {
     pub fn introduction(&mut self, ui: &mut Ui) {
-        ui.add_space(44.0);
+        // it is higher than the smallest size of the window
+        scroll(ui, 1, |ui| self.steps(ui));
+    }
+
+    fn steps(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
         ui.vertical_centered(|ui| {
             ui.label(RichText::new("Three things to know").strong().size(26.0));
             ui.label(RichText::new("Everything else is optional.").color(DIM));
         });
-        ui.add_space(24.0);
+        ui.add_space(8.0);
         let border = self.settings.keys(Action::Border);
         let border = border.map_or("Settings".into(), |keys| keys.name());
         let grab = self.settings.drag;
         let grab_name = grab.map_or("Settings".into(), Grab::name);
+        let mut zones = "Zones are the places in your layout.".to_owned();
+        if let Some(held) = self.settings.held(Series::Layout) {
+            zones += &format!(" {} + number changes the layout.", held.name());
+        }
         let steps = [
             (
                 "Take the border off",
                 border.as_str(),
                 "Press it again to put the border back.",
             ),
-            (
-                "Move to the next zone",
-                "Win+Arrow",
-                "Zones are the places in your layout.",
-            ),
+            ("Move to the next zone", "Win+Arrow", zones.as_str()),
             (
                 "Or drag it there",
                 grab_name.as_str(),
-                "Hold it and drag from anywhere in the window.",
+                "Hold it and drag from anywhere in the window. You can choose other keys in Settings > Mouse.",
             ),
         ];
-        let width = (ui.available_width() - 28.0) / 3.0;
-        let (all, _) = ui.allocate_exact_size(vec2(ui.available_width(), 300.0), Sense::hover());
-        for (index, (name, combo, about)) in steps.into_iter().enumerate() {
-            let left = all.left() + index as f32 * (width + 14.0);
-            let rect = Rect::from_min_size(pos2(left, all.top()), vec2(width, all.height()));
-            let line = Stroke::new(1.0, LINE);
-            ui.painter().rect(rect, 8.0, CARD, line, StrokeKind::Inside);
-            let size = SCREEN * ((width - 36.0) / SCREEN.x).min(1.0);
-            let middle = rect.center_top() + vec2(0.0, 18.0 + SCREEN.y / 2.0);
-            if size == SCREEN {
+        // a small window has no room for the pictures, and needs more lines
+        let wide = (ui.available_width() - 28.0) / 3.0 >= SCREEN.x + 36.0;
+        let (step, top, more_height) = if wide {
+            (286.0, 168.0, 98.0)
+        } else {
+            (180.0, 30.0, 122.0)
+        };
+        cards(ui, step, |ui, index, rect| {
+            let (name, combo, about) = steps[index];
+            if wide {
+                let middle = rect.center_top() + vec2(0.0, 18.0 + SCREEN.y / 2.0);
                 picture(ui, Rect::from_center_size(middle, SCREEN), index);
             }
-            let at = rect.center_top() + vec2(0.0, 170.0);
+            let at = rect.center_top() + vec2(0.0, top);
             let font = FontId::proportional(16.0);
             let center = Align2::CENTER_CENTER;
             ui.painter().text(at, center, name, font, TEXT);
-            keys(ui, center, at + vec2(0.0, 36.0), combo, 14.0);
-            let below = rect.shrink(16.0).with_min_y(at.y + 62.0);
+            keys(ui, center, at + vec2(0.0, 34.0), combo, 14.0);
+            let below = rect.shrink(16.0).with_min_y(at.y + 60.0);
             let mut below = ui.new_child(UiBuilder::new().max_rect(below));
             below.vertical_centered(|ui| ui.label(RichText::new(about).color(DIM)));
-        }
-        ui.add_space(16.0);
+        });
+        ui.add_space(8.0);
+        ui.label(RichText::new("Good to know").color(DIM).size(13.0));
+        let swap = self.settings.held(Series::Swap).map_or_else(
+            || "Choose keys for it in Settings > Shortcuts.".into(),
+            |held| {
+                let held = held.name();
+                format!("{held} + arrow keys swap the active window with the one in the next zone.")
+            },
+        );
+        let room = if self.settings.dynamic {
+            "When an app needs more room, such as for a side panel, the windows next to it shrink."
+        } else {
+            "Turn on Dynamic zones in Settings, and windows make room for an app that needs more."
+        };
+        let more = [
+            ("Swap two windows", swap.as_str()),
+            ("Zones make room", room),
+            (
+                "Open an app with a shortcut",
+                "Give it one on the Profiles page, and choose the zone that it opens in.",
+            ),
+        ];
+        cards(ui, more_height, |ui, index, rect| {
+            let (name, about) = more[index];
+            let mut card = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(16.0, 13.0))));
+            card.spacing_mut().item_spacing.y = 4.0;
+            card.label(RichText::new(name).size(15.0));
+            card.label(RichText::new(about).color(DIM).size(13.0));
+        });
+        ui.add_space(8.0);
         self.all_borderless(ui, "You can leave out single apps later");
-        ui.add_space(16.0);
+        ui.add_space(8.0);
         ui.vertical_centered(|ui| {
-            let about = "The app looks for new versions on GitHub once a day, and tells you about \
-                         them. You can turn this off in Settings > General.";
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let about =
+                "The app keeps running next to the clock. Click its icon to open this window.";
+            ui.label(RichText::new(about).color(DIM).size(12.0));
+            let about = "It looks for new versions on GitHub once a day, and tells you about them. \
+                         You can turn this off in Settings > General.";
             ui.label(RichText::new(about).color(DIM).size(12.0));
         });
-        ui.add_space(16.0);
+        ui.add_space(4.0);
         let (mut layouts, mut start) = (false, false);
         ui.horizontal(|ui| {
             // about as wide as the two buttons

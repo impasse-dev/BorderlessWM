@@ -25,6 +25,7 @@ titles.
 | `reopen in last zone` | `off` | Apps without a profile open in their last zone |
 | `square corners` | `on` | No round corners in zones |
 | `black title bars` | `on` | For title bars and frames that cannot be removed |
+| `outline` | `native` | `native` or `black`, for the thin line of Windows 11 around apps that draw their own title bar, such as browsers |
 | `see through while dragging` | `off` | |
 | `run as administrator` | `off` | Windows asks each time the app starts |
 | `colors` | `auto` | `auto` for the mode of Windows, `light` or `dark` |
@@ -83,9 +84,16 @@ the edge between two windows.
 | `shortcut exclude` | `Win+Shift+B` |
 | `shortcut open` | ``Win+Shift+` `` |
 | `shortcut snapping` | none |
-| `swap windows` | `Win+Alt`, always with the arrow keys. `off` turns it off |
 
-An empty value removes a shortcut, except for the one that swaps. It needs `Win`, `Ctrl` or `Alt`, and one other key.
+An empty value removes a shortcut. It needs `Win`, `Ctrl` or `Alt`, and one other key.
+
+These three only have the keys to hold, and `off` turns them off:
+
+| Name | Default | Used with |
+| --- | --- | --- |
+| `swap windows` | `Win+Alt` | The arrow keys |
+| `stretch windows` | `Win+Ctrl+Alt` | The arrow keys |
+| `change layout` | `Win+Ctrl` | The numbers |
 
 ## Apps
 
