@@ -3,7 +3,7 @@
 use crate::zones::{FULL, Rect, around, with_side_moved};
 
 /// the smallest side of a zone
-const LEAST: i32 = 500;
+pub const LEAST: i32 = 500;
 
 pub fn split(zones: &mut Vec<Rect>, zone: usize, upright: bool, at: i32) -> bool {
     let Some(old) = zones.get(zone).copied() else {
@@ -70,12 +70,13 @@ pub struct Line {
     /// where it starts and ends
     pub from: i32,
     pub to: i32,
-    before: Vec<usize>,
-    after: Vec<usize>,
+    /// the zones that end at it, and the ones that start there
+    pub before: Vec<usize>,
+    pub after: Vec<usize>,
 }
 
 /// The place of a zone across a line, and along it.
-fn turned(zone: Rect, upright: bool) -> [i32; 4] {
+pub fn turned(zone: Rect, upright: bool) -> [i32; 4] {
     if upright {
         [zone.left, zone.right, zone.top, zone.bottom]
     } else {

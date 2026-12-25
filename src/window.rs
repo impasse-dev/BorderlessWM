@@ -16,10 +16,10 @@ use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateRectRgn, DIB_RGB_COLORS, DeleteObject,
-    EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, GetObjectW, HBITMAP, HDC, HMONITOR,
-    MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromPoint, MonitorFromWindow, RDW_ALLCHILDREN,
-    RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow, ReleaseDC, SetWindowRgn,
+    BITMAP, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateRectRgn, DIB_RGB_COLORS,
+    DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, GetObjectW, HBITMAP, HDC,
+    HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromPoint, MonitorFromWindow,
+    RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow, ReleaseDC, SetWindowRgn,
 };
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
@@ -59,6 +59,8 @@ const TRIM: PCWSTR = w!("BorderlessZones_Trim");
 const BLACK: PCWSTR = w!("BorderlessZones_Black");
 /// the menu that was taken off
 const MENU: PCWSTR = w!("BorderlessZones_Menu");
+/// on a window that draws its own title bar, and has its frame back because it leaves room for that
+const FRAME: PCWSTR = w!("BorderlessZones_Frame");
 /// on a window that was put on top of the others
 const ON_TOP: PCWSTR = w!("BorderlessZones_OnTop");
 /// For the next version of the app: what this one knows about the window, and its zones.
@@ -537,7 +539,7 @@ impl Window {
         app_of(self.process())
     }
 
-    fn process(self) -> u32 {
+    pub fn process(self) -> u32 {
         let mut process = 0;
         unsafe { GetWindowThreadProcessId(self.hwnd(), Some(&mut process)) };
         process
@@ -596,7 +598,17 @@ impl Window {
 
     /// What one sees of the window. Around a normal window there is an invisible border.
     pub fn place(self) -> Rect {
-        if self.is_borderless() {
+        // fullscreen it has no frame
+        if self.keeps_frame() && !self.is_maximized() && self.style() & WS_THICKFRAME.0 != 0 {
+            let (outside, [left, top, right, bottom]) = (self.outside(), self.room());
+            return Rect::new(
+                outside.left + left,
+                outside.top + top,
+                outside.right - right,
+                outside.bottom - bottom,
+            );
+        }
+        if self.is_borderless() && !self.keeps_frame() {
             let (outside, [left, top, right, bottom]) = (self.outside(), self.trim());
             return Rect::new(
                 outside.left + left,
@@ -628,7 +640,8 @@ impl Window {
     /// Cuts off the sides of a window without a border. What is left keeps its place, so the
     /// window itself gets larger.
     pub fn set_trim(self, trim: [i32; 4]) {
-        if !self.is_borderless() || self.is_minimized() || trim == self.trim() {
+        if !self.is_borderless() || self.keeps_frame() || self.is_minimized() || trim == self.trim()
+        {
             return;
         }
         let (window, place) = (self.hwnd(), self.place());
@@ -695,7 +708,7 @@ impl Window {
         Rect::new(zone.left, zone.top, right, bottom)
     }
 
-    fn is_visible(self) -> bool {
+    pub fn is_visible(self) -> bool {
         unsafe { IsWindowVisible(self.hwnd()) }.as_bool()
     }
 
@@ -797,7 +810,7 @@ impl Window {
         }
     }
 
-    fn set_style(self, style: u32, ex_style: u32) -> bool {
+    fn set_style(self, style: u32, ex_style: u32) {
         let window = self.hwnd();
         unsafe {
             SetLastError(WIN32_ERROR(0));
@@ -806,8 +819,10 @@ impl Window {
             let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE;
             let flags = flags | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
             let _ = SetWindowPos(window, None, 0, 0, 0, 0, flags);
+            // else a busy app leaves the old title bar in the picture of its window for a while
+            let flags = RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN;
+            let _ = RedrawWindow(Some(window), None, None, flags);
         }
-        self.style() & BORDER == style & BORDER
     }
 
     /// Only while it is in a zone. Without a border it has none anyway.
@@ -949,9 +964,6 @@ impl Window {
             );
         }
         let (style, ex_style) = (self.style(), self.ex_style());
-        if !self.set_style(style & !BORDER, ex_style & !EX_BORDER) {
-            return None;
-        }
         let store = |name, value: usize| {
             let value = HANDLE(std::ptr::without_provenance_mut(value));
             unsafe { SetPropW(window, name, Some(value)) }
@@ -966,17 +978,98 @@ impl Window {
             })
             .and_then(|()| store(STYLE, style as usize | STORED));
         if marked.is_err() {
-            self.set_style(style, ex_style);
+            self.unmark();
             return None;
         }
+        // A part of it can be back already, as Java adds the frame just after a window opens. That is
+        // not a failure: keep_borderless takes it off again, which needs the marks.
+        self.set_style(style & !BORDER, ex_style & !EX_BORDER);
+        if self.has_caption() {
+            self.set_style(style, ex_style);
+            self.unmark();
+            return None;
+        }
+        if self.own_frame() {
+            self.give_frame_back();
+        }
+        self.keep_borderless();
         self.round(DWMWCP_DONOTROUND.0);
         self.move_to(place);
         Some(place)
     }
 
+    /// It is one of the windows that never showed a title bar or a frame of Windows, but still have it.
+    pub fn keeps_frame(self) -> bool {
+        self.has(FRAME)
+    }
+
+    /// If the app leaves room for a frame around its content after that is gone. Windows fills it with grey
+    /// then. Apps made with Chromium do this, such as browsers.
+    fn own_frame(self) -> bool {
+        let window = self.hwnd();
+        let bars = WS_HSCROLL.0 | WS_VSCROLL.0;
+        if !self.is_borderless()
+            || self.keeps_frame()
+            || self.is_minimized()
+            || self.style() & (BORDER | bars) != 0
+            || !unsafe { GetMenu(window) }.is_invalid()
+        {
+            return false;
+        }
+        let (mut inside, mut corner) = (RECT::default(), POINT::default());
+        let found = unsafe {
+            GetClientRect(window, &mut inside).is_ok()
+                && ClientToScreen(window, &mut corner).as_bool()
+        };
+        let outside = self.outside();
+        let (left, top) = (corner.x - outside.left, corner.y - outside.top);
+        let right = outside.width() - left - inside.right;
+        let bottom = outside.height() - top - inside.bottom;
+        found && zones::is_frame([left, top, right, bottom])
+    }
+
+    /// With the frame of Windows, that room cannot be seen, and the content goes to the edges.
+    fn give_frame_back(self) {
+        let known = |name| unsafe { GetPropW(self.hwnd(), name) }.0 as usize as u32;
+        let (style, ex_style) = (known(STYLE), known(EX_STYLE));
+        let mark = HANDLE(std::ptr::without_provenance_mut(1));
+        if unsafe { SetPropW(self.hwnd(), FRAME, Some(mark)) }.is_ok() {
+            self.set_style(
+                self.style() | style & BORDER,
+                self.ex_style() | ex_style & EX_BORDER,
+            );
+        }
+    }
+
+    /// An app can leave that room later. Gives if it did.
+    pub fn check_own_frame(self) -> bool {
+        if !self.own_frame()
+            || self.is_maximized()
+            || unsafe { IsHungAppWindow(self.hwnd()) }.as_bool()
+        {
+            return false;
+        }
+        let place = self.place();
+        self.set_trim([0; 4]);
+        self.give_frame_back();
+        self.move_to(place);
+        true
+    }
+
+    fn unmark(self) {
+        for name in [EX_STYLE, NORMAL, STYLE, FRAME] {
+            let _ = unsafe { RemovePropW(self.hwnd(), name) };
+        }
+    }
+
     /// Some apps put their border back themselves.
     pub fn keep_borderless(self) {
         if self.has_frame() && !unsafe { IsHungAppWindow(self.hwnd()) }.as_bool() {
+            // the app can have added what the window did not have before, such as the frame to resize it
+            let known = unsafe { GetPropW(self.hwnd(), STYLE) }.0 as usize;
+            let known = known | (self.style() & BORDER) as usize;
+            let known = HANDLE(std::ptr::without_provenance_mut(known));
+            let _ = unsafe { SetPropW(self.hwnd(), STYLE, Some(known)) };
             self.set_style(self.style() & !BORDER, self.ex_style() & !EX_BORDER);
         }
     }
@@ -984,7 +1077,7 @@ impl Window {
     /// If the app put its border back, or a part of it. Java does that when a window can be resized
     /// from now on.
     pub fn has_frame(self) -> bool {
-        self.is_borderless() && self.style() & BORDER != 0
+        self.is_borderless() && !self.keeps_frame() && self.style() & BORDER != 0
     }
 
     /// Asks Windows to draw the title bar and the frame in black, or in its own colours again. Before
@@ -1042,6 +1135,7 @@ impl Window {
         };
         let (ex_style, style) = (take(EX_STYLE), take(STYLE));
         let normal = take(NORMAL);
+        let _ = take(FRAME);
         // only the border, the rest can have changed since
         self.set_style(
             self.style() & !BORDER | style.unwrap_or(0) as u32 & BORDER,

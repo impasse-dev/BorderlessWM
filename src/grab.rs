@@ -43,6 +43,40 @@ impl Held {
         Modifier::ALL.into_iter().filter(move |key| self.has(*key))
     }
 
+    /// Swaps windows with an arrow key, for everyone who has not chosen other keys.
+    pub fn standard_swap() -> Self {
+        Self::of(&[Modifier::Win, Modifier::Alt])
+    }
+
+    /// For the settings file, such as "Win+Shift".
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut held = Self::default();
+        for part in text.split('+').map(str::trim) {
+            let mut all = Modifier::ALL.into_iter();
+            let key = all.find(|key| key.name().eq_ignore_ascii_case(part))?;
+            held.0[key as usize] = true;
+        }
+        Some(held)
+    }
+
+    pub fn text(self) -> String {
+        self.name().replace(' ', "")
+    }
+
+    /// Why it cannot swap windows with an arrow key.
+    pub fn swap_problem(self) -> Option<&'static str> {
+        use Modifier::{Alt, Ctrl, Shift, Win};
+        if self == Self::of(&[Win]) {
+            Some("This one is for moving windows.")
+        } else if self == Self::of(&[Win, Ctrl, Alt]) {
+            Some("This one is for stretching windows.")
+        } else if self.is_empty() || self == Self::of(&[Shift]) {
+            Some("Hold Win, Ctrl or Alt with an arrow key.")
+        } else {
+            None
+        }
+    }
+
     /// Such as "Win + Shift".
     pub fn name(self) -> String {
         let names: Vec<_> = self.keys().map(Modifier::name).collect();

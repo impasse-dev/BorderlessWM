@@ -1,6 +1,6 @@
 //! settings.txt, next to the app. Each line is "name = value".
 
-use crate::grab::{Button, Grab, Modifier};
+use crate::grab::{Button, Grab, Held, Modifier};
 use crate::zones::{Layout, Overlap, Rect};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -409,6 +409,8 @@ fn color_text(color: Option<u32>) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub shortcuts: Shortcuts,
+    /// swap the active window with the one in the next zone, with an arrow key
+    pub swap: Option<Held>,
     /// the user has seen the introduction
     pub introduced: bool,
     /// starts without the window of the app
@@ -487,6 +489,8 @@ pub struct Settings {
     pub size: Option<Grab>,
     /// windows get their new size only at the end, and until then there is a line around it
     pub outline: bool,
+    /// zones make room for a window that needs more than its own
+    pub dynamic: bool,
     pub monitors: Vec<(String, usize)>,
     /// the layout of a monitor after the user dragged the edges between windows
     pub resized: Vec<(String, Layout)>,
@@ -508,6 +512,7 @@ impl Default for Settings {
         ];
         Self {
             shortcuts: standard_shortcuts(),
+            swap: Some(Held::standard_swap()),
             introduced: true,
             start_minimized: false,
             snapping: true,
@@ -551,6 +556,7 @@ impl Default for Settings {
             drag: Some(Grab::standard()),
             size: None,
             outline: false,
+            dynamic: true,
             monitors: Vec::new(),
             resized: Vec::new(),
         }
@@ -668,9 +674,19 @@ impl Settings {
                 "snapping" | "snap keys" => self.snapping = on()?,
                 "screen edges" => self.edges = on()?,
                 "follow layout" => self.follow = on()?,
+                "dynamic zones" => self.dynamic = on()?,
                 // was on for everyone before
                 "restore size" => {}
                 "size from before" => self.restore = on()?,
+                "swap windows" => {
+                    self.swap = if value.eq_ignore_ascii_case("off") {
+                        None
+                    } else {
+                        let held = Held::parse(value)?;
+                        Some(held).filter(|held| held.swap_problem().is_none())?;
+                        Some(held)
+                    };
+                }
                 "grab and move" => {
                     self.drag = match value.to_ascii_lowercase().as_str() {
                         "off" => None,
@@ -705,6 +721,8 @@ impl Settings {
                 "square corners" => self.square = on()?,
                 "black title bars" => self.black_bars = on()?,
                 "see through while dragging" => self.see_through = on()?,
+                // only in 0.32.1, and most apps did not let it work
+                "cut off own frames" => {}
                 "run as administrator" => self.administrator = on()?,
                 "colors" => {
                     self.colors.light = match value {
@@ -791,6 +809,8 @@ impl Settings {
              taskbar only with start = {}\n\
              screen edges = {}\n\
              follow layout = {}\n\
+             # the zones next to a window get smaller when it needs more room\n\
+             dynamic zones = {}\n\
              # when a window is dragged out of its zone\n\
              size from before = {}\n\
              # keys and a mouse button: Left, Middle, Right, Mouse4 or Mouse5. Or off\n\
@@ -840,6 +860,7 @@ impl Settings {
             on(self.hide_taskbar),
             on(self.edges),
             on(self.follow),
+            on(self.dynamic),
             on(self.restore),
             self.drag.map_or("off".into(), Grab::text),
             self.size.map_or("off".into(), Grab::text),
@@ -867,6 +888,9 @@ impl Settings {
             text += format!("{SHORTCUT}{} = {keys}", action.name()).trim_end();
             text += "\n";
         }
+        text += "# with the arrow keys\n";
+        let swap = self.swap.map_or("off".into(), Held::text);
+        text += &format!("swap windows = {swap}\n");
         text +=
             "\n# what an app gets when it opens: profile = RuneLite.exe | borderless | zone 2\n";
         for profile in &self.profiles {
@@ -1162,6 +1186,7 @@ mod tests {
             ..Profile::new("c.exe")
         });
         settings.set_keys(Action::Fill, Keys::parse("Win+B"));
+        settings.swap = Held::parse("Ctrl+Shift");
         assert_eq!(settings.keys(Action::Border), None);
         settings.layouts[7] = Layout::parse("columns 25 50 25");
         settings.layouts[6] = None;
@@ -1191,6 +1216,7 @@ mod tests {
         settings.keep_border("Notes.exe", true);
         settings.edges = false;
         settings.follow = false;
+        settings.dynamic = false;
         settings.restore = true;
         settings.drag = Grab::parse("Ctrl+Alt+Left");
         settings.size = Grab::parse("Mouse5");
@@ -1339,6 +1365,31 @@ mod tests {
             (color("#00ff10"), color("red")),
             (Some(Some(0x00FF10)), None)
         );
+    }
+
+    #[test]
+    fn the_keys_that_swap() {
+        let swap = |text: &str| {
+            let (settings, bad) = Settings::parse(text);
+            (settings.swap.map(Held::text), bad.len())
+        };
+        let usual = Some("Win+Alt".to_owned());
+        // a file from before it was there
+        assert_eq!(swap("snapping = on"), (usual.clone(), 0));
+        assert_eq!(swap("swap windows = off"), (None, 0));
+        assert_eq!(
+            swap("swap windows = shift + win"),
+            (Some("Win+Shift".into()), 0)
+        );
+        for bad in ["Win", "Win+Ctrl+Alt", "Shift", "", "Win+A"] {
+            let text = format!("swap windows = {bad}");
+            assert_eq!(swap(&text), (usual.clone(), 1), "{bad}");
+        }
+        let off = Settings {
+            swap: None,
+            ..Settings::default()
+        };
+        assert_eq!(Settings::parse(&off.text()), (off, vec![]));
     }
 
     #[test]

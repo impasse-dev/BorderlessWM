@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod dynamic;
 mod edit;
 mod flyout;
 mod grab;
@@ -47,6 +48,8 @@ mod ui;
 #[cfg(windows)]
 mod update;
 #[cfg(windows)]
+mod watch;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]
@@ -79,7 +82,9 @@ mod run {
     use crate::settings::{Action, Colors};
     use crate::theme::{self, Theme};
     use crate::window::{self, Monitor, Window};
-    use crate::{admin, desktop, extras, handles, keys, popup, startup, store, tray, ui, update};
+    use crate::{
+        admin, desktop, extras, handles, keys, popup, startup, store, tray, ui, update, watch,
+    };
 
     /// something happened to another window: the event is in wparam, the window in lparam
     const EVENT: u32 = WM_APP + 21;
@@ -299,18 +304,22 @@ mod run {
     }
 
     fn on_event(event: u32, window: Window) {
-        with(|app| app.look_at(window));
         match event {
             EVENT_SYSTEM_FOREGROUND => with(|app| {
                 // the user can come back from the settings file
                 app.reload();
                 app.meet(window, true);
                 app.on_title(window);
+                // the one before can be closed
+                app.adapt_if_still();
                 app.show_edges();
                 app.attend();
                 app.on_front(window);
             }),
-            EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => with(App::show_edges),
+            EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => with(|app| {
+                app.adapt_if_still();
+                app.show_edges();
+            }),
             EVENT_OBJECT_SHOW => with(|app| app.meet(window, true)),
             EVENT_OBJECT_NAMECHANGE => with(|app| app.on_title(window)),
             EVENT_SYSTEM_MOVESIZESTART => with(|app| {
@@ -342,6 +351,11 @@ mod run {
             keys::SNAP | keys::GROW => {
                 if let Some(direction) = keys::direction(value as u32) {
                     with(|app| app.on_snap(direction, message == keys::GROW));
+                }
+            }
+            keys::SWAP => {
+                if let Some(direction) = keys::direction(value as u32) {
+                    with(|app| app.on_swap(direction));
                 }
             }
             keys::CANCEL => {
@@ -426,6 +440,11 @@ mod run {
             handles::RESET => {
                 with(|app| app.on_reset(value));
             }
+            watch::PLACED => {
+                let window = Window(lparam.0);
+                watch::heard(window);
+                with(|app| app.on_place(window));
+            }
             EVENT => on_event(value as u32, Window(lparam.0)),
             WM_TIMER => {
                 with(|app| match value {
@@ -439,6 +458,7 @@ mod run {
                     app::DELAY_TIMER => app.on_delay(),
                     app::FLASH_TIMER => app.on_flash_end(),
                     app::DESKTOP_TIMER => app.on_desktop_end(),
+                    app::ADAPT_TIMER => app.on_adapt(),
                     _ => {}
                 });
             }

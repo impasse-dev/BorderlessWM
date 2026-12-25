@@ -14,8 +14,8 @@ use super::{
     DIM, LINE, Page, TEXT, View, bare_icon, card, icons, line, main_window, paint_icon, primary,
     scroll, switch, tell,
 };
-use crate::grab::{Grab, Modifier, Roles};
-use crate::keys::record;
+use crate::grab::{Grab, Held, Modifier, Roles};
+use crate::keys::{direction, record};
 use crate::settings::{Action, Colors, Keys, Profile, Settings, standard_shortcuts};
 use crate::theme::{self, Strength, Theme};
 use crate::update::{self, Stage};
@@ -27,6 +27,8 @@ use crate::{RECORDS, admin, shortcut, snapbar, startup, store};
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
     Action(Action),
+    /// with an arrow key
+    Swap,
     /// with the mouse
     Drag,
     Size,
@@ -187,6 +189,10 @@ impl View {
 
     /// What only does something while windows snap.
     fn with_zones(&mut self, ui: &mut Ui, settings: &mut Settings) {
+        card(ui, |ui| {
+            let about = "When an app needs more room, such as for a side panel, the windows next to it shrink";
+            option(ui, "Dynamic zones", about, &mut settings.dynamic);
+        });
         part(ui, "When you drag a window to the edge");
         card(ui, |ui| {
             let about = "Uses your zones. Windows' own edge snapping is paused.";
@@ -563,6 +569,7 @@ impl View {
             for (action, about) in ACTIVE_WINDOW {
                 self.shortcut(ui, settings, action, about);
             }
+            self.swap(ui, settings);
         });
         part(ui, "Global");
         card(ui, |ui| {
@@ -591,8 +598,11 @@ impl View {
             }
         });
         let standard = standard_shortcuts();
-        if settings.shortcuts != standard && ui.button("Reset shortcuts").clicked() {
+        let swap = Some(Held::standard_swap());
+        let is_standard = settings.shortcuts == standard && settings.swap == swap;
+        if !is_standard && ui.button("Reset shortcuts").clicked() {
             settings.shortcuts = standard;
+            settings.swap = swap;
         }
         ui.add_space(8.0);
         card(ui, |ui| {
@@ -604,8 +614,24 @@ impl View {
         });
     }
 
+    /// The one that swaps windows, which has all arrow keys.
+    fn swap(&mut self, ui: &mut Ui, settings: &mut Settings) {
+        rule(ui);
+        let about = if settings.snapping {
+            "It trades places with the window in that zone"
+        } else {
+            "Only works while snapping is on"
+        };
+        let texts = ("Swap with the next zone", about);
+        let now = settings.swap;
+        let now = now.map(|held| format!("{} + arrows", held.name()));
+        if self.recorder(ui, Target::Swap, texts, now) {
+            settings.swap = None;
+        }
+    }
+
     /// The keys that were pressed for the shortcut that waits for them.
-    fn heard(&mut self, ui: &Ui) -> Option<Keys> {
+    fn pressed(&mut self, ui: &Ui) -> Option<Keys> {
         let keys = record::found();
         if self.waits(ui, keys.is_none()) {
             return None;
@@ -613,7 +639,15 @@ impl View {
         let keys = keys?;
         if keys.key == u32::from(b'\x1B') {
             self.stop_recording();
-        } else if keys.is_usable() {
+            return None;
+        }
+        Some(keys)
+    }
+
+    /// The same, if they can be used for anything but an arrow key.
+    fn heard(&mut self, ui: &Ui) -> Option<Keys> {
+        let keys = self.pressed(ui)?;
+        if keys.is_usable() {
             return Some(keys);
         } else {
             let note = "Use Win, Ctrl or Alt with a letter, number or F key.";
@@ -643,6 +677,23 @@ impl View {
                     self.recording.note = Some(taken);
                 } else {
                     settings.set_keys(action, Some(keys));
+                    self.stop_recording();
+                }
+            }
+            Some(Target::Swap) => {
+                let Some(keys) = self.pressed(ui) else {
+                    return;
+                };
+                let held = Held([keys.win, keys.ctrl, keys.alt, keys.shift]);
+                let note = if direction(keys.key).is_none() {
+                    Some("Hold the keys, then press an arrow key.")
+                } else {
+                    held.swap_problem()
+                };
+                if let Some(note) = note {
+                    self.recording.note = Some(note.into());
+                } else {
+                    settings.swap = Some(held);
                     self.stop_recording();
                 }
             }
@@ -767,7 +818,11 @@ impl View {
         let with_mouse = matches!(target, Target::Drag | Target::Size);
         let recording = self.recording.target == Some(target);
         self.recording.shown |= recording;
-        let hint = with_mouse.then_some("Hold the keys, then press a mouse button.");
+        let hint = match target {
+            Target::Drag | Target::Size => Some("Hold the keys, then press a mouse button."),
+            Target::Swap => Some("Hold the keys, then press an arrow key."),
+            _ => None,
+        };
         let note = self.recording.note.clone();
         let note = note.or(hint.map(str::to_owned)).filter(|_| recording);
         let mut removes = false;

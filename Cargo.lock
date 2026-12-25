@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "borderlesswm"
-version = "0.30.1"
+version = "0.32.3"
 dependencies = [
  "eframe",
  "embed-resource",

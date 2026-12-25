@@ -26,11 +26,12 @@
 | Win + Shift + ` | Opens the app's window |
 | Win + arrow keys | Moves the window to the next zone in that direction |
 | Win + down, in the lowest zone | Minimises the window. Win + up right after that brings it back |
+| Win + Alt + arrow keys | Swaps the window with the one in the next zone in that direction |
 | Win + Ctrl + Alt + arrow keys | Stretches the window over more zones |
 | Win + Ctrl + Alt + number | Changes the layout of the monitor with the mouse |
 | Win + PgUp or PgDn | Goes through the windows in the same zone |
 
-The first seven can be changed in Settings > Shortcuts, where you can also choose one that turns snapping on or off.
+The first seven and the one that swaps can be changed in Settings > Shortcuts, where you can also choose one that turns snapping on or off.
 
 Win + M and Win + Q also work in excluded apps. Closing is the same as a click on the close button, so an app can still
 ask to save your work.
@@ -92,6 +93,10 @@ stretch it over more zones. If two zones are next to the window on that side, su
 a high one, it goes to the one without a window. A zone that is straight ahead is always the one, also with a window
 in it.
 
+Win + Alt + arrow keys swap the active window with the one in the next zone. Each gets the place and the size of the
+other, and the active window stays the active one. If there are several windows in that zone, it is the one on top. If
+there is none, the window just moves there, and so does a window that is not in a zone yet.
+
 - Click a layout to use it, or its pencil to edit it over the whole screen.
 - A **grid** fills the screen, and its zones share their edges. A **canvas** has zones of any size anywhere,
   also over each other. The smallest zone under the mouse wins, which can be changed in Settings > Snapping.
@@ -100,6 +105,20 @@ in it.
 - The bin next to the pencil deletes a layout, after you confirm it. Monitors that used it get the layout that
   takes its place. **New layout** can bring back the ones that the app came with. The last layout stays.
 - When the layout changes, windows go to the zone with the same number.
+
+### Dynamic zones
+
+Some apps make their own window larger, for example to open a panel at the side. Then the zones next to it get smaller,
+and the windows in them with it. When the app gets smaller again, or its window is moved, minimised or closed, all zones
+go back to their normal size.
+
+- A window that cannot get as small as its zone gets the room that it needs in the same way.
+- Windows only shrink to their own smallest size. If that is not enough, they overlap.
+- All windows along the same line move together, as when you drag the edge between them.
+- Your layout does not change. Only dragging an edge yourself does that.
+- It does not work with a canvas, because its zones share no edges, or with windows that are fullscreen.
+
+It is on at first. Turn it off with **Dynamic zones** in Settings > Snapping.
 
 ## The mouse
 
@@ -201,6 +220,8 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 **Snapping**
 
 - **Snap windows to zones** is for all of it. When it is off, Win + arrow keys are those of Windows.
+- **Dynamic zones**: when an app needs more room than its zone has, the zones next to it get smaller, and go back when
+  it no longer does. See [Dynamic zones](#dynamic-zones).
 - **Snap at the edges of the screen** uses your zones in place of the snapping of Windows.
 - **Layout panel** (off at first): drag a window to the top of the screen to drop it on a zone of any layout.
   It works best with the snap bar of Windows turned off, and the app shows how to do that.
@@ -243,6 +264,8 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 
 - The ones for the **active window** and the **global** ones can be changed or removed. Each needs Win, Ctrl or
   Alt.
+- **Swap with the next zone** always has the arrow keys. Click it, hold other keys and press an arrow key to change
+  them.
 - **All other shortcuts** lists the ones that are always the same.
 
 **Monitors and desktops** has the options for [several monitors](#several-monitors) and
@@ -304,6 +327,7 @@ These shortcuts do something else in Windows, going by
 | Win + M | Minimises all windows | Change the shortcut in Settings > Shortcuts. Win + D shows the desktop |
 | Win + Q | Opens the search | Change the shortcut in Settings > Shortcuts. Win + S opens the search too |
 | Win + arrow keys | Snap, maximise and minimise the window | Turn off **Snap windows to zones**. Excluded apps always keep them |
+| Win + Alt + up or down | Snaps the window to the upper or lower half | Change or remove **Swap with the next zone** in Settings > Shortcuts |
 
 The other shortcuts of the app are not in that list. If you choose your own, the app's shortcut goes before the one
 of Windows. While an app that runs as administrator is in front, the shortcuts are those of Windows, unless
@@ -323,7 +347,8 @@ These features overlap:
 - **Shortcuts do nothing in one app.** It probably runs as administrator. Turn on **Run as administrator** in Settings >
   General > Advanced.
 - **An app is excluded by mistake.** Press Win + Shift + B in it, or click Excluded on the Windows page.
-- **A window is a bit larger than its zone.** Some apps have a smallest size, and do not go below it.
+- **A window is a bit larger than its zone.** Some apps have a smallest size, and do not go below it. With
+  [dynamic zones](#dynamic-zones), the windows next to it make room if they can.
 - **Resizing is not smooth in one app.** Turn on **Only show an outline while resizing** in Settings > Mouse.
 - **A profile does nothing.** Try "Wait before changing it" under Fine tuning, because some apps set their own size
   while they start.
