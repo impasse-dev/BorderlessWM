@@ -57,18 +57,12 @@ const TRIES: u32 = 8;
 /// An app that puts its border back this often in a row keeps it.
 const FRAME_TRIES: u32 = 5;
 const IN_A_ROW: Duration = Duration::from_secs(3);
-/// How often it looks for them, in milliseconds: just after something happened, for windows that put
-/// it back before, and for all others. The last two are only in case nothing tells of it.
-const LOOK_NOW: u32 = 250;
-const LOOK_AGAIN: u32 = 1000;
-const LOOK_RARELY: u32 = 2000;
+/// How often it looks for them, in milliseconds. Less often, and the border of RuneLite can be seen.
+const LOOK: u32 = 250;
+/// It checks the colours of title bars every this many looks.
+const COLOR_LOOKS: u32 = 4;
 /// without a key or the mouse, before a window opens by itself
 const IDLE: Duration = Duration::from_secs(10);
-const COLOR_AGAIN: Duration = Duration::from_millis(900);
-/// how long something has just happened
-const LOOK_FOR: Duration = Duration::from_secs(4);
-/// Many apps set up their window while it opens.
-const LOOK_FOR_NEW: Duration = Duration::from_secs(10);
 /// how much longer an app gets that is busy
 const LATE: Duration = Duration::from_secs(4);
 
@@ -204,12 +198,8 @@ pub struct App {
     refused: HashSet<Window>,
     /// have a black title bar or frame
     black: HashSet<Window>,
-    /// it looks for borders that came back more often until then
-    look_until: Instant,
-    /// how often it does now
-    look_every: Option<u32>,
-    /// when all title bars got the colour that they should have
-    colored: Instant,
+    /// for borders that came back
+    looks: u32,
     /// lost their border because all windows do
     by_all: HashSet<Window>,
     /// On other desktops while that was turned on or off. They follow when their desktop shows.
@@ -306,9 +296,7 @@ impl App {
             framed: HashMap::new(),
             refused: HashSet::new(),
             black: HashSet::new(),
-            look_until: Instant::now(),
-            look_every: None,
-            colored: Instant::now(),
+            looks: 0,
             by_all: HashSet::new(),
             late: HashSet::new(),
             excluded: HashSet::new(),
@@ -347,7 +335,7 @@ impl App {
         }
         app.show_snapped();
         app.attend();
-        app.look_soon(LOOK_FOR_NEW);
+        app.timer(FRAME_TIMER, Some(LOOK));
         app
     }
 
@@ -414,8 +402,6 @@ impl App {
         );
         handles::set_light(settings.colors.light);
         self.know_apps();
-        // for the colours of title bars
-        self.look_soon(LOOK_FOR);
     }
 
     /// Windows snaps windows at the edges too, but to its own places.
@@ -1126,7 +1112,6 @@ impl App {
     fn put(&mut self, window: Window, place: Rect) {
         log(&format!("{}: to {place:?}", about(window)));
         self.settle(window, Some(place));
-        self.look_soon(LOOK_FOR);
         if let Some(settling) = self.settling.last_mut() {
             let mover = Mover::new(window);
             mover.go(To::Place(place));
@@ -1223,23 +1208,21 @@ impl App {
         }
     }
 
-    /// Nothing tells when an app changes the border of its window. It is most likely when something
-    /// else happens to the window, and then this looks at once. The timer is for all other times.
+    /// Nothing tells when an app changes the border of its window, so this always looks.
     pub fn on_frame_look(&mut self) {
+        self.looks = self.looks.wrapping_add(1);
+        if self.looks.is_multiple_of(COLOR_LOOKS) {
+            self.color_all();
+        }
         self.met.retain(|window| window.exists());
         self.framed.retain(|window, _| window.exists());
         for window in self.met.clone() {
             self.look_at(window);
         }
-        if self.colored.elapsed() >= COLOR_AGAIN {
-            self.color_all();
-        }
-        self.choose_looks();
     }
 
     /// The settings, the title or the profile can have changed.
     fn color_all(&mut self) {
-        self.colored = Instant::now();
         self.black.retain(|window| window.exists());
         self.refused.retain(|window| window.exists());
         for window in self.met.clone() {
@@ -1249,31 +1232,8 @@ impl App {
         }
     }
 
-    fn choose_looks(&mut self) {
-        let again = |window: &Window| window.is_borderless() && !window.is_minimized();
-        let every = if Instant::now() < self.look_until {
-            Some(LOOK_NOW)
-        } else if self.framed.keys().any(again) {
-            Some(LOOK_AGAIN)
-        } else if !self.black.is_empty() || self.met.iter().any(|w| w.is_borderless()) {
-            Some(LOOK_RARELY)
-        } else {
-            None
-        };
-        // setting it again would start its time again
-        if every != self.look_every {
-            self.look_every = every;
-            self.timer(FRAME_TIMER, every);
-        }
-    }
-
-    fn look_soon(&mut self, time: Duration) {
-        self.look_until = self.look_until.max(Instant::now() + time);
-        self.choose_looks();
-    }
-
     /// Takes the border of the window off again if the app put it back.
-    pub fn look_at(&mut self, window: Window) {
+    fn look_at(&mut self, window: Window) {
         if !self.met.contains(&window) || !window.has_frame() || window.is_minimized() {
             return;
         }
@@ -1299,7 +1259,6 @@ impl App {
             log(&format!("{}: its frame was back", about(window)));
             window.keep_borderless();
         }
-        self.look_soon(LOOK_FOR);
     }
 
     /// The zones that the window is in, if nothing else has moved it since.
@@ -1942,7 +1901,6 @@ impl App {
 
     fn remove_border(&mut self, window: Window) -> Option<Rect> {
         let place = window.remove_border();
-        self.look_soon(LOOK_FOR_NEW);
         if place.is_some() {
             self.refused.remove(&window);
         } else {

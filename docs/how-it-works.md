@@ -24,7 +24,7 @@ one that runs.
 | Black title bars | `DwmSetWindowAttribute` |
 | Moving | `SetWindowPos`, from a thread for each window, so that a slow app does not hold up the others |
 | Shortcuts and dragging | `SetWindowsHookExW` with the low-level keyboard and mouse hooks. They run on their own thread and only post messages |
-| New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, for apps that put their border back: four times a second for a few seconds after something happens, else every two seconds, and once a second for apps that did it before |
+| New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, four times a second, for apps that put their border back |
 | Zones on the screen | Direct2D and DirectWrite, or GDI if that fails |
 | Sound of an app | The audio sessions of Windows |
 | Looking for a new version | WinHTTP |

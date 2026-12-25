@@ -299,7 +299,6 @@ mod run {
     }
 
     fn on_event(event: u32, window: Window) {
-        with(|app| app.look_at(window));
         match event {
             EVENT_SYSTEM_FOREGROUND => with(|app| {
                 // the user can come back from the settings file
