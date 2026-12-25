@@ -113,10 +113,18 @@ impl Known {
     }
 }
 
+/// What a shortcut opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    /// the app of the profile with this number
+    Profile(usize),
+    Setup(usize),
+}
+
 const DIGITS: std::ops::RangeInclusive<u32> = 0x30..=0x39;
 
-/// What this app does with the keys already, if it is not the profile with this number.
-pub fn used(settings: &Settings, keys: Keys, profile: Option<usize>) -> Option<String> {
+/// What this app does with the keys already, if it is not this one that has them.
+pub fn used(settings: &Settings, keys: Keys, own: Option<Owner>) -> Option<String> {
     let action = Action::ALL
         .into_iter()
         .find(|action| settings.keys(*action) == Some(keys));
@@ -134,7 +142,7 @@ pub fn used(settings: &Settings, keys: Keys, profile: Option<usize>) -> Option<S
         _ if settings.rotate && keys.key == 0x58 && held == Held::of(&[Modifier::Alt]) => {
             "Rotating windows"
         }
-        _ => return opens(settings, keys, profile),
+        _ => return opens(settings, keys, own),
     };
     Some(format!("{fixed} uses this one."))
 }
@@ -154,8 +162,10 @@ pub fn series_problem(settings: &Settings, series: Series, held: Held) -> Option
             if let Some(action) = actions.find(|action| settings.keys(*action).is_some_and(is)) {
                 return Some(format!("{} uses one of these.", action.title()));
             }
-            let mut apps = settings.openers().filter_map(|(_, profile)| profile.keys);
+            let apps = settings.openers().filter_map(|(_, profile)| profile.keys);
+            let setups = settings.setups.iter().filter_map(|setup| setup.keys);
             return apps
+                .chain(setups)
                 .find(|keys| is(*keys))
                 .and_then(|keys| opens(settings, keys, None));
         }
@@ -163,10 +173,17 @@ pub fn series_problem(settings: &Settings, series: Series, held: Held) -> Option
     (settings.held(other.0) == Some(held)).then(|| other.1.into())
 }
 
-/// The other app that these keys open.
-pub fn opens(settings: &Settings, keys: Keys, profile: Option<usize>) -> Option<String> {
+/// The other app or setup that these keys open.
+pub fn opens(settings: &Settings, keys: Keys, own: Option<Owner>) -> Option<String> {
+    let mut setups = settings.setups.iter().enumerate();
+    let is_setup =
+        setups.find(|(at, setup)| Some(Owner::Setup(*at)) != own && setup.keys == Some(keys));
+    if let Some((_, setup)) = is_setup {
+        return Some(format!("This one starts the setup {}.", setup.name));
+    }
     let mut others = settings.openers();
-    let (_, other) = others.find(|(at, other)| Some(*at) != profile && other.keys == Some(keys))?;
+    let (_, other) =
+        others.find(|(at, other)| Some(Owner::Profile(*at)) != own && other.keys == Some(keys))?;
     let end = other.app.len().saturating_sub(4);
     let name = match other.app.get(end..) {
         Some(last) if last.eq_ignore_ascii_case(".exe") => &other.app[..end],
@@ -250,6 +267,7 @@ pub fn warning(keys: Keys) -> Option<String> {
 mod tests {
     use super::*;
     use crate::settings::Profile;
+    use crate::setups::Setup;
 
     fn link(file: &str, target: &str, words: &str) -> Link {
         Link {
@@ -332,7 +350,12 @@ mod tests {
         assert!(used(&settings, "Win+Alt+3", None).is_none());
         let other = used(&settings, "Win+Alt+G", None);
         assert_eq!(other.unwrap(), "This one opens Game.");
-        assert_eq!(used(&settings, "Win+Alt+G", Some(0)), None);
+        assert_eq!(used(&settings, "Win+Alt+G", Some(Owner::Profile(0))), None);
+        assert!(used(&settings, "Win+Alt+G", Some(Owner::Setup(0))).is_some());
+        settings.setups = vec![Setup::parse("Work | shortcut Win+Alt+W")];
+        let other = used(&settings, "Win+Alt+W", Some(Owner::Profile(0)));
+        assert_eq!(other.unwrap(), "This one starts the setup Work.");
+        assert_eq!(used(&settings, "Win+Alt+W", Some(Owner::Setup(0))), None);
         settings.exclude("Game.exe", true);
         assert_eq!(used(&settings, "Win+Alt+G", None), None);
     }

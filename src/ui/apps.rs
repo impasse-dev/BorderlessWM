@@ -29,13 +29,13 @@ pub struct Listed {
     pub title: String,
     pub app: String,
     pub path: String,
-    borderless: bool,
+    pub borderless: bool,
     on_top: bool,
-    minimized: bool,
+    pub minimized: bool,
     /// its app is left alone
     pub excluded: bool,
     /// where it is now
-    place: Place,
+    pub place: Place,
 }
 
 /// What the picture of the zones has for an open window, and not for a profile.
@@ -176,14 +176,30 @@ pub fn mark(ui: &Ui, rect: Rect, chosen: bool, hovered: bool) {
 pub fn item(
     ui: &mut Ui,
     icon: Option<&TextureHandle>,
+    text: (&str, &str),
+    chosen: bool,
+) -> Response {
+    any_item(ui, text, chosen, |ui, place| paint_app(ui, place, icon))
+}
+
+/// The same for something that is no app.
+pub fn item_with(ui: &mut Ui, icon: char, text: (&str, &str), chosen: bool) -> Response {
+    any_item(ui, text, chosen, |ui, place| {
+        paint_icon(ui, place, icon, 24.0, TEXT);
+    })
+}
+
+fn any_item(
+    ui: &mut Ui,
     (name, about): (&str, &str),
     chosen: bool,
+    paint: impl FnOnce(&Ui, Rect),
 ) -> Response {
     let size = vec2(ui.available_width(), 54.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     mark(ui, rect, chosen, response.hovered());
     let place = Rect::from_center_size(rect.left_center() + vec2(28.0, 0.0), Vec2::splat(28.0));
-    paint_app(ui, place, icon);
+    paint(ui, place);
     let text = Rect::from_x_y_ranges(rect.left() + 54.0..=rect.right() - 10.0, rect.y_range());
     let middle = text.center().y;
     let name = RichText::new(name).color(TEXT);
@@ -224,6 +240,22 @@ pub fn group(ui: &mut Ui, name: &str) {
         ui.label(RichText::new(name).color(DIM).size(12.0));
     });
     ui.add_space(2.0);
+}
+
+/// The same for a part that opens and closes. Gives if it was clicked.
+pub fn group_fold(ui: &mut Ui, name: &str, open: bool) -> bool {
+    ui.add_space(10.0);
+    let size = vec2(ui.available_width(), 28.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let color = if response.hovered() { TEXT } else { DIM };
+    let at = rect.left_center() + vec2(14.0, 0.0);
+    let font = FontId::proportional(12.0);
+    ui.painter()
+        .text(at, Align2::LEFT_CENTER, name, font, color);
+    let icon = if open { icons::UP } else { icons::DOWN };
+    let place = Rect::from_center_size(rect.right_center() - vec2(16.0, 0.0), Vec2::ZERO);
+    paint_icon(ui, place, icon, 16.0, color);
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
 /// What the panel says about an excluded app.

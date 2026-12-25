@@ -7,6 +7,7 @@ mod news;
 mod pace;
 mod profiles;
 mod settings;
+mod setups;
 mod watch;
 mod welcome;
 
@@ -32,6 +33,7 @@ use crate::settings::Settings;
 use crate::window::{self, Monitor, Window};
 use crate::{CHANGED, admin, startup, store};
 
+pub use apps::short;
 use apps::{Icons, Listed};
 use editor::Editor;
 use profiles::Entry;
@@ -140,12 +142,16 @@ struct View {
     entry: Option<Entry>,
     /// the parts of a profile that are open
     folds: [bool; 3],
+    /// the excluded apps show in the list
+    excluded: bool,
     /// if the advanced options of a window are open
     advanced: bool,
     /// options of windows that are not saved in a profile yet
     drafts: HashMap<Window, apps::Draft>,
     /// in the dialog that adds an app: the name that is typed
     adding: Option<String>,
+    /// in the dialog that saves the open windows as a setup
+    saving: Option<setups::Saving>,
     /// the layout with the mouse over it
     card: Option<usize>,
     /// the settings that show
@@ -493,9 +499,11 @@ impl View {
             selected: None,
             entry: None,
             folds: [false; 3],
+            excluded: false,
             advanced: false,
             drafts: HashMap::new(),
             adding: None,
+            saving: None,
             card: None,
             group: Group::General,
             more: [false; 3],
@@ -630,6 +638,7 @@ impl View {
             Page::News => {}
         }
         self.add_dialog(ui);
+        self.save_dialog(ui);
         self.layout_dialog(ui.ctx());
     }
 }

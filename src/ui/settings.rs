@@ -17,6 +17,7 @@ use super::{
 use crate::grab::{Grab, Modifier, Roles, Series};
 use crate::keys::record;
 use crate::settings::{Action, Colors, Keys, Profile, Settings, standard_shortcuts};
+use crate::shortcut::Owner;
 use crate::theme::{self, Strength, Theme};
 use crate::update::{self, Stage};
 use crate::window::{self, Window};
@@ -32,7 +33,7 @@ enum Target {
     /// with the mouse
     Drag,
     Size,
-    /// that of a profile
+    /// that of a profile or a setup
     App(Id),
 }
 
@@ -631,6 +632,17 @@ impl View {
                 settings.profiles[number] = profile;
             }
         });
+        if !settings.setups.is_empty() {
+            part(ui, "Start a setup");
+            card(ui, |ui| {
+                for number in 0..settings.setups.len() {
+                    if number > 0 {
+                        rule(ui);
+                    }
+                    self.setup_keys(ui, settings, number, None);
+                }
+            });
+        }
         let standard = standard_shortcuts();
         let series = Series::ALL.map(|series| Some(series.standard()));
         let is_standard = settings.shortcuts == standard && settings.series == series;
@@ -815,28 +827,40 @@ impl View {
         profile: &mut Profile,
         name: &str,
     ) {
-        let target = Target::App(Id::new((&profile.app, &profile.title, number)));
+        let id = Id::new((&profile.app, &profile.title, number));
+        let own = number.map(Owner::Profile);
+        let about = "Or brings it to the front if it is open";
+        self.own_keys(ui, settings, (id, own), &mut profile.keys, (name, about));
+    }
+
+    /// The shortcut of a profile or a setup. The second text shows while there is none.
+    pub fn own_keys(
+        &mut self,
+        ui: &mut Ui,
+        settings: &Settings,
+        (id, own): (Id, Option<Owner>),
+        now: &mut Option<Keys>,
+        (name, about): (&str, &str),
+    ) {
+        let target = Target::App(id);
         if self.recording.target == Some(target)
             && let Some(keys) = self.heard(ui)
         {
-            let taken = shortcut::used(settings, keys, number);
+            let taken = shortcut::used(settings, keys, own);
             if shortcut::is_reserved(keys) {
                 self.recording.note = Some("Windows keeps this one for itself.".into());
             } else if taken.is_some() {
                 self.recording.note = taken;
             } else {
-                profile.keys = Some(keys);
+                *now = Some(keys);
                 self.stop_recording();
             }
         }
-        let about = profile.keys.map_or_else(
-            || Some("Or brings it to the front if it is open".into()),
-            shortcut::warning,
-        );
-        let text = profile.keys.map(|keys| keys.name().replace('+', " + "));
+        let about = now.map_or_else(|| Some(about.into()), shortcut::warning);
+        let text = now.map(|keys| keys.name().replace('+', " + "));
         let texts = (name, about.as_deref().unwrap_or_default());
         if self.recorder(ui, target, texts, text) {
-            profile.keys = None;
+            *now = None;
         }
     }
 

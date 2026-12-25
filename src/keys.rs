@@ -123,7 +123,8 @@ pub fn apply(settings: &Settings) {
     }
     if let Ok(mut apps) = APPS.lock() {
         let keys = settings.openers().filter_map(|(_, profile)| profile.keys);
-        *apps = keys.map(code_of).collect();
+        let setups = settings.setups.iter().filter_map(|setup| setup.keys);
+        *apps = keys.chain(setups).map(code_of).collect();
     }
     for (to, held) in SERIES.iter().zip(settings.series) {
         to.store(held.map_or(0, marks), Relaxed);

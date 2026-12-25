@@ -1,4 +1,4 @@
-//! How apps open.
+//! How apps open, and the list with these profiles and the setups.
 
 use eframe::egui::{
     Align, Align2, Color32, ComboBox, CursorIcon, DragValue, FontId, Frame, Id, Layout as Flow,
@@ -7,12 +7,13 @@ use eframe::egui::{
 };
 
 use super::apps::{
-    grey_item, group, head, head_with, item, left_alone, place_name, rule, short, side_panel,
-    two_sides,
+    grey_item, group, group_fold, head, head_with, item, item_with, left_alone, place_name, rule,
+    short, side_panel, two_sides,
 };
 use super::{DIM, LINE, TEXT, View, bare_icon, empty, icons, line, paint_icon, primary, switch};
 use crate::launch;
 use crate::settings::{Extra, MOST_DELAY, MOST_TRIM, Place, Profile, Spread};
+use crate::setups::list;
 use crate::shortcut::{STORE, STORE_FRAME, name_of};
 use crate::window::Window;
 use crate::zones::Rect as Area;
@@ -20,6 +21,7 @@ use crate::zones::Rect as Area;
 /// What the list and the panel are about.
 #[derive(Clone, PartialEq)]
 pub enum Entry {
+    Setup(usize),
     Profile(usize),
     /// an excluded app
     Never(String),
@@ -369,31 +371,25 @@ impl View {
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         let never = settings.never.iter().cloned().map(Entry::Never);
-        entries
-            .into_iter()
-            .map(|entry| entry.1)
+        let setups = (0..settings.setups.len()).map(Entry::Setup);
+        setups
+            .chain(entries.into_iter().map(|entry| entry.1))
             .chain(never)
             .collect()
     }
 
     pub fn profiles_page(&mut self, ui: &mut Ui) {
         let entries = self.entries();
-        let (list, below, panel) = two_sides(ui, 36.0);
+        let (list, below, panel) = two_sides(ui, 80.0);
         ui.scope_builder(UiBuilder::new().max_rect(below), |ui| {
-            let size = ui.available_size();
-            if ui
-                .add_sized(size, eframe::egui::Button::new("Add an app"))
-                .clicked()
-            {
-                self.adding = Some(String::new());
-            }
+            self.below_profiles(ui);
         });
         let now = self.entry.clone().filter(|entry| entries.contains(entry));
         self.entry = now.or_else(|| entries.first().cloned());
         let Some(entry) = self.entry.clone() else {
             ui.scope_builder(UiBuilder::new().max_rect(panel), |ui| {
                 let about = "A profile says how an app opens. Add one, or save one on the page \
-                             Windows.";
+                             Windows. A setup opens several apps in their places.";
                 empty(ui, "No profiles yet", about);
             });
             return;
@@ -405,10 +401,41 @@ impl View {
             scroll.show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let is_never = |entry: &Entry| matches!(entry, Entry::Never(_));
+                let is_setup = |entry: &Entry| matches!(entry, Entry::Setup(_));
+                // without setups there are only apps, which need no name
+                let has_setups = entries.iter().any(is_setup);
+                let is_app = |entry: &Entry| matches!(entry, Entry::Profile(_));
+                let apps = entries.iter().position(is_app).filter(|_| has_setups);
                 let first = entries.iter().position(is_never);
+                let never = entries.iter().filter(|entry| is_never(entry)).count();
+                // without anything else there is nothing that they would be in the way of
+                let excluded = self.excluded || never == entries.len();
                 for (index, other) in entries.into_iter().enumerate() {
+                    if has_setups && index == 0 {
+                        group(ui, "Setups");
+                    }
+                    if apps == Some(index) {
+                        group(ui, "Apps");
+                    }
                     if first == Some(index) {
-                        group(ui, "Excluded");
+                        let open = excluded || is_never(&entry);
+                        if group_fold(ui, &format!("Excluded ({never})"), open) {
+                            self.excluded = !open;
+                            if open && is_never(&entry) {
+                                self.entry = None;
+                            }
+                        }
+                    }
+                    if is_never(&other) && !excluded && !is_never(&entry) {
+                        continue;
+                    }
+                    if let Entry::Setup(number) = other {
+                        let setup = &self.settings.setups[number];
+                        let text = (setup.name.as_str(), &*super::setups::about(setup));
+                        if item_with(ui, icons::ZONES, text, entry == other).clicked() {
+                            self.entry = Some(other);
+                        }
+                        continue;
                     }
                     let (app, title, about) = match &other {
                         Entry::Profile(index) => {
@@ -416,6 +443,7 @@ impl View {
                             (profile.app.clone(), profile.title.as_str(), about(profile))
                         }
                         Entry::Never(app) => (app.clone(), "", "Excluded".to_owned()),
+                        Entry::Setup(_) => continue,
                     };
                     let name = if title.is_empty() {
                         short(&app).to_owned()
@@ -437,6 +465,7 @@ impl View {
             });
         });
         side_panel(ui, panel, 0.0, "profile", |ui| match entry {
+            Entry::Setup(number) => self.setup_panel(ui, number),
             Entry::Profile(index) => self.profile_panel(ui, index),
             Entry::Never(app) => self.never_panel(ui, &app),
         });
@@ -518,6 +547,16 @@ impl View {
         line(ui, "Always on top", "", |ui| {
             switch(ui, &mut profile.extras[Extra::OnTop as usize]);
         });
+        let setups = self.settings.setups.iter().filter(|setup| {
+            let mut slots = setup.slots.iter();
+            slots.any(|slot| slot.app.eq_ignore_ascii_case(&profile.app))
+        });
+        let setups: Vec<String> = setups.map(|setup| setup.name.clone()).collect();
+        if !setups.is_empty() {
+            let has = if setups.len() == 1 { "has" } else { "have" };
+            let about = format!("{} {has} a place of its own for this app.", list(&setups));
+            ui.label(RichText::new(about).color(DIM).size(12.0));
+        }
         let [windows, front, fine] = &mut self.folds;
         rule(ui);
         let every = format!("Every {} window", short(&profile.app));

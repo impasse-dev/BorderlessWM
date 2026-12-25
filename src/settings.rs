@@ -1,6 +1,7 @@
 //! settings.txt, next to the app. Each line is "name = value".
 
 use crate::grab::{Button, Grab, Held, Modifier, Series};
+use crate::setups::{Setup, Shown, Slot};
 use crate::zones::{Layout, Overlap, Rect};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -182,6 +183,15 @@ fn sides(text: &str) -> Option<[i32; 4]> {
     sides.ok()?.try_into().ok()
 }
 
+/// Left, top, width and height, such as "100 100 1280 720".
+pub fn exact(text: &str) -> Option<Rect> {
+    let [left, top, width, height] = sides(text)?;
+    let is_size = |size: i32| (1..=20_000).contains(&size);
+    let is_place = |at: i32| (-50_000..=50_000).contains(&at);
+    let is_good = is_size(width) && is_size(height) && is_place(left) && is_place(top);
+    is_good.then(|| Rect::new(left, top, left + width, top + height))
+}
+
 /// The advanced options of a profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extra {
@@ -291,14 +301,7 @@ impl Profile {
                 "next free zone" => profile.spread = Spread::Next,
                 "only the first window" => profile.spread = Spread::First,
                 part if part.starts_with("at ") => {
-                    let [left, top, width, height] = sides(&part["at ".len()..])?;
-                    let is_size = |size: i32| (1..=20_000).contains(&size);
-                    let is_place = |at: i32| (-50_000..=50_000).contains(&at);
-                    if !(is_size(width) && is_size(height) && is_place(left) && is_place(top)) {
-                        return None;
-                    }
-                    let place = Rect::new(left, top, left + width, top + height);
-                    profile.place = Place::At(place);
+                    profile.place = Place::At(exact(&part["at ".len()..])?);
                 }
                 part if part.starts_with("trim ") => {
                     let trim = sides(&part["trim ".len()..])?;
@@ -487,6 +490,7 @@ pub struct Settings {
     /// apps that keep it then
     pub bordered: Vec<String>,
     pub profiles: Vec<Profile>,
+    pub setups: Vec<Setup>,
     /// the excluded apps: nothing in this app changes them
     pub never: Vec<String>,
     /// moves any window with the mouse
@@ -559,6 +563,7 @@ impl Default for Settings {
             all_borderless: false,
             bordered: Vec::new(),
             profiles: Vec::new(),
+            setups: Vec::new(),
             never: Vec::new(),
             drag: Some(Grab::standard()),
             size: None,
@@ -777,6 +782,16 @@ impl Settings {
                 "start layout" => self.start = number(value)?,
                 "always" => self.profiles.push(Profile::new(value)),
                 "profile" => self.profiles.push(Profile::parse(value)?),
+                "setup" => self.setups.push(Setup::parse(value)),
+                // these are about the setup above them
+                "setup layout" => {
+                    let shown = Shown::parse(value)?;
+                    self.setups.last_mut()?.shown.push(shown);
+                }
+                "setup window" => {
+                    let slot = Slot::parse(value)?;
+                    self.setups.last_mut()?.slots.push(slot);
+                }
                 _ => return None,
             }
         }
@@ -919,6 +934,16 @@ impl Settings {
         for profile in &self.profiles {
             text += &format!("profile = {}\n", profile.text());
         }
+        text += "\n# windows with their places, which one shortcut opens or moves\n";
+        for setup in &self.setups {
+            text += &format!("setup = {}\n", setup.text());
+            for shown in &setup.shown {
+                text += &format!("setup layout = {}\n", shown.text());
+            }
+            for slot in &setup.slots {
+                text += &format!("setup window = {}\n", slot.text());
+            }
+        }
         text += "\n# every window without a border, but not these: keep border = App.exe\n";
         text += &format!("all borderless = {}\n", on(self.all_borderless));
         for app in &self.bordered {
@@ -979,6 +1004,16 @@ impl Settings {
         };
         let profiles = self.profiles.iter().enumerate();
         profiles.filter(move |(_, profile)| works(profile))
+    }
+
+    /// If a shortcut or a setup starts this app.
+    pub fn is_started(&self, app: &str) -> bool {
+        let same = |other: &str| other.eq_ignore_ascii_case(app);
+        self.openers().any(|(_, profile)| same(&profile.app))
+            || self
+                .setups
+                .iter()
+                .any(|setup| setup.slots.iter().any(|slot| same(&slot.app)))
     }
 
     /// Takes the keys from any other action.
@@ -1071,7 +1106,12 @@ impl Settings {
         }
         (self.layouts, self.names) = (layouts, names);
         let used = self.monitors.iter_mut().map(|monitor| &mut monitor.1);
-        for number in used.chain([&mut self.start, &mut self.start_tall]) {
+        let setups = self.setups.iter_mut().flat_map(|setup| &mut setup.shown);
+        let setups = setups.map(|shown| &mut shown.number);
+        for number in used
+            .chain([&mut self.start, &mut self.start_tall])
+            .chain(setups)
+        {
             let place = order.iter().position(|old| old == number);
             *number = LAYOUT_ORDER[place.unwrap_or(0)];
         }
@@ -1090,7 +1130,12 @@ impl Settings {
         self.layouts[number] = None;
         self.names[number] = None;
         let used = self.monitors.iter_mut().map(|monitor| &mut monitor.1);
-        for used in used.chain([&mut self.start, &mut self.start_tall]) {
+        let setups = self.setups.iter_mut().flat_map(|setup| &mut setup.shown);
+        let setups = setups.map(|shown| &mut shown.number);
+        for used in used
+            .chain([&mut self.start, &mut self.start_tall])
+            .chain(setups)
+        {
             if *used == number {
                 *used = next;
             }
@@ -1255,6 +1300,18 @@ mod tests {
         settings.drag = Grab::parse("Ctrl+Alt+Left");
         settings.size = Grab::parse("Mouse5");
         settings.outline = true;
+        settings.setups = ["Work | shortcut Win+Alt+1", "a | b"]
+            .map(Setup::parse)
+            .into();
+        settings.setups[0].name = "50% | Work".into();
+        settings.setups[1].minimises = true;
+        for text in [
+            "display1 | 3 | columns 25 50 25",
+            "display2 | 1 | grid 4 | columns 2",
+        ] {
+            settings.setups[0].shown.extend(Shown::parse(text));
+        }
+        settings.setups[0].slots = vec![Slot::parse("a.exe | on display1 | zone 1 2").unwrap()];
         settings.choose("display1", 2);
         settings.choose("DISPLAY1", 3);
         let halves = Layout::parse("columns 2").unwrap().parts();
@@ -1266,6 +1323,26 @@ mod tests {
         assert!(read.profile_for("C.EXE", "").is_some());
         settings.monitors = read.monitors.clone();
         assert_eq!(read, settings);
+    }
+
+    #[test]
+    fn setups_keep_their_layout() {
+        let mut settings = Settings::default();
+        let shown = ["display1 | 3 | columns 3", "display2 | 2 | columns 2"];
+        settings.setups = vec![Setup {
+            shown: shown.iter().filter_map(|text| Shown::parse(text)).collect(),
+            ..Setup::parse("Work")
+        }];
+        settings.arrange_layouts(&[3, 1, 2, 4, 5, 6, 7, 8]);
+        let numbers = |settings: &Settings| {
+            let shown = settings.setups[0].shown.iter();
+            shown.map(|shown| shown.number).collect::<Vec<usize>>()
+        };
+        assert_eq!(numbers(&settings), [1, 3]);
+        // the one that takes its place
+        settings.delete_layout(1);
+        assert_eq!(numbers(&settings), [1, 2]);
+        assert_eq!(settings.layouts[1], Layout::parse("priority 3"));
     }
 
     #[test]

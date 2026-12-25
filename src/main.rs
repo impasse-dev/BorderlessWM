@@ -10,6 +10,7 @@ mod panel;
 mod places;
 mod release;
 mod settings;
+mod setups;
 mod shortcut;
 mod theme;
 mod zones;
@@ -56,7 +57,10 @@ mod watch;
 mod window;
 
 #[cfg(windows)]
-pub use run::{CHANGED, CLASS, FILL_WINDOW, MOVE_WINDOW, RECORDS, TOGGLE_WINDOW, TOP_WINDOW, log};
+pub use run::{
+    CHANGED, CLASS, FILL_WINDOW, MOVE_WINDOW, RECORDS, START_SETUP, TOGGLE_WINDOW, TOP_WINDOW,
+    ZONES_OF, log,
+};
 
 #[cfg(windows)]
 mod run {
@@ -109,6 +113,11 @@ mod run {
     pub const TOP_WINDOW: u32 = WM_APP + 26;
     /// from the window of the app, which is in wparam: it waits for a shortcut with a mouse button
     pub const RECORDS: u32 = WM_APP + 29;
+    /// from the window of the app: starts the setup with the number in wparam
+    pub const START_SETUP: u32 = WM_APP + 30;
+    /// From the window of the app: the zones that the window in wparam is in. Only this process knows those of a
+    /// window over several zones, or next to one that needs more room.
+    pub const ZONES_OF: u32 = WM_APP + 32;
     /// from another start of the app
     const OPEN: u32 = WM_APP + 27;
     /// another virtual desktop shows
@@ -251,6 +260,12 @@ mod run {
                     .into_iter()
                     .filter_map(tile)
                     .collect(),
+                setups: settings
+                    .setups
+                    .iter()
+                    .take(flyout::MOST_SETUPS)
+                    .map(|setup| setup.name.clone())
+                    .collect(),
                 layout: settings.number(&monitor.name),
                 snapping: settings.snapping,
                 all: settings.all_borderless,
@@ -278,6 +293,9 @@ mod run {
             Choice::Settings => open(ui::Page::Settings),
             Choice::Layout(number) => {
                 with(|app| app.set_layout(monitor, number));
+            }
+            Choice::Setup(number) => {
+                with(|app| app.on_setup(number));
             }
             Choice::Snapping(on) => {
                 with(|app| app.change(|settings| settings.snapping = on));
@@ -319,6 +337,7 @@ mod run {
                 app.show_edges();
                 app.attend();
                 app.on_front(window);
+                app.follow_setup();
             }),
             EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => with(|app| {
                 app.adapt_if_still();
@@ -417,6 +436,19 @@ mod run {
                     with(App::show_edges);
                 }
             }
+            START_SETUP => {
+                with(|app| {
+                    app.reload();
+                    app.on_setup(value);
+                });
+            }
+            ZONES_OF => {
+                let zones = with(|app| app.zones_of(Window(value as isize)));
+                return LRESULT(zones.unwrap_or(0) as isize);
+            }
+            app::SETUP_FAILED => {
+                with(|app| app.on_setup_failed(value, lparam.0 as usize));
+            }
             RECORDS => keys::leave_to(Window(value as isize)),
             keys::CYCLE => {
                 with(|app| app.on_cycle(value != 0));
@@ -466,6 +498,7 @@ mod run {
                     app::DESKTOP_TIMER => app.on_desktop_end(),
                     app::ADAPT_TIMER => app.on_adapt(),
                     app::BACK_TIMER => app.on_back_look(),
+                    app::SETUP_TIMER => app.on_setup_end(),
                     _ => {}
                 });
             }

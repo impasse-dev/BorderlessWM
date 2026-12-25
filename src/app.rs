@@ -23,6 +23,10 @@ use crate::window::{self, Kept, Monitor, Window};
 use crate::zones::{self, Direction, FULL, Growth, Layout, Rect};
 use crate::{desktop, keys, launch, log, store, tray, ui};
 
+mod setups;
+
+pub use setups::{SETUP_FAILED, SETUP_TIMER};
+
 /// follows a dragged window
 pub const DRAG_TIMER: usize = 1;
 /// checks that windows stay where they were put
@@ -290,6 +294,10 @@ pub struct App {
     known: Known,
     /// the profile whose shortcut started an app, until it has a window
     opened: Option<(Profile, Instant)>,
+    /// the setup that was started last, while its apps can still be opening
+    starting: Option<setups::Starting>,
+    /// The sizes from before their zones, of windows that a setup moves right now.
+    setup_sizes: HashMap<Window, Option<(i32, i32)>>,
     /// the zones that apps were in last
     places: Places,
     /// have no round corners while they are in a zone
@@ -410,6 +418,8 @@ impl App {
             watch: Watch::new(main),
             known: store::known(),
             opened: None,
+            starting: None,
+            setup_sizes: HashMap::new(),
             places: store::places(),
             squared: HashSet::new(),
             full: HashMap::new(),
@@ -2828,12 +2838,8 @@ impl App {
 
     /// Remembers what starts the apps that have a shortcut, while they are open.
     fn know_apps(&mut self) {
-        let is_used = |settings: &Settings, app: &str| {
-            let mut openers = settings.openers();
-            openers.any(|(_, profile)| profile.app.eq_ignore_ascii_case(app))
-        };
-        let mut is_new = self.known.keep(|app| is_used(&self.settings, app));
-        if self.settings.openers().next().is_some() {
+        let mut is_new = self.known.keep(|app| self.settings.is_started(app));
+        if self.settings.openers().next().is_some() || !self.settings.setups.is_empty() {
             for window in Window::all() {
                 if window.is_app() {
                     is_new |= self.know(window);
@@ -2850,8 +2856,7 @@ impl App {
         let Some(app) = window.app() else {
             return false;
         };
-        let mut openers = self.settings.openers();
-        let is_used = openers.any(|(_, profile)| profile.app.eq_ignore_ascii_case(&app));
+        let is_used = self.settings.is_started(&app);
         let file = is_used.then(|| window.starts_with()).flatten();
         file.is_some_and(|file| self.known.set(&app, &file))
     }
@@ -2876,6 +2881,11 @@ impl App {
     /// The shortcut of a profile shows its app, or starts it.
     pub fn on_shortcut(&mut self, code: u32) {
         let same = |keys| keys::code_of(keys) == code;
+        let mut setups = self.settings.setups.iter();
+        if let Some(number) = setups.position(|setup| setup.keys.is_some_and(same)) {
+            self.on_setup(number);
+            return;
+        }
         let mut openers = self.settings.openers();
         let Some((_, profile)) = openers.find(|(_, profile)| profile.keys.is_some_and(same)) else {
             return;
@@ -2945,6 +2955,7 @@ impl App {
         }
         if and_move {
             self.show_opened(window);
+            self.expect(window);
         }
         let delay = self.profile(window).map_or(0, |profile| profile.delay);
         if delay > 0 && and_move {
@@ -3148,7 +3159,11 @@ impl App {
 
     /// Gives a window the border and the place that its profile says, once.
     fn give(&mut self, window: Window, and_move: bool) {
-        self.give_profile(window, and_move);
+        let has_slot = and_move && self.has_slot(window);
+        self.give_profile(window, and_move && !has_slot);
+        if has_slot {
+            self.arrives(window);
+        }
         // if it did not go anywhere
         self.show_borderless(window);
         ui::tell_window(self.main);

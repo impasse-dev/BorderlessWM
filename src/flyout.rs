@@ -1,5 +1,5 @@
-//! What a right click on the icon next to the clock opens: all layouts, two switches and three
-//! buttons. This has the places of everything and the keys, and no Windows calls.
+//! What a right click on the icon next to the clock opens: all layouts, the setups, two switches and
+//! three buttons. This has the places of everything and the keys, and no Windows calls.
 
 use crate::zones::{Direction, Layout, Rect};
 
@@ -11,10 +11,13 @@ const COLUMNS: usize = 3;
 const TILE: (i32, i32) = (90, 70);
 const LINE: i32 = 34;
 const BUTTON: i32 = 32;
+/// the rest is in the window of the app
+pub const MOST_SETUPS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Layout(usize),
+    Setup(usize),
     Snapping(bool),
     All(bool),
     /// the screen for the new version
@@ -33,6 +36,8 @@ pub struct Tile {
 /// What the panel shows.
 pub struct Now {
     pub tiles: Vec<Tile>,
+    /// their names
+    pub setups: Vec<String>,
     /// on the monitor that the panel is on
     pub layout: usize,
     pub snapping: bool,
@@ -58,6 +63,14 @@ impl Now {
             let place = Rect::new(left, top, left + TILE.0, top + TILE.1);
             add(place, Choice::Layout(tile.number));
         }
+        for number in 0..self.setups.len() {
+            // two next to each other
+            let width = (WIDTH - 2 * PAD - GAP) / 2;
+            let left = PAD + (number % 2) as i32 * (width + GAP);
+            let top = self.under_tiles() + (number / 2) as i32 * (BUTTON + GAP);
+            let place = Rect::new(left, top, left + width, top + BUTTON);
+            add(place, Choice::Setup(number));
+        }
         let mut top = self.switches();
         for choice in [Choice::Snapping(!self.snapping), Choice::All(!self.all)] {
             add(Rect::new(PAD, top, WIDTH - PAD, top + LINE), choice);
@@ -81,9 +94,13 @@ impl Now {
         items
     }
 
-    fn switches(&self) -> i32 {
+    fn under_tiles(&self) -> i32 {
         let rows = self.tiles.len().div_ceil(COLUMNS) as i32;
-        PAD + rows * (TILE.1 + GAP) + 4
+        PAD + rows * (TILE.1 + GAP)
+    }
+
+    fn switches(&self) -> i32 {
+        self.under_tiles() + self.setups.len().div_ceil(2) as i32 * (BUTTON + GAP) + 4
     }
 
     /// The line over the buttons.
@@ -109,7 +126,7 @@ impl Now {
             Choice::Layout(number) => self.layout = number,
             Choice::Snapping(on) => self.snapping = on,
             Choice::All(on) => self.all = on,
-            Choice::News | Choice::Open | Choice::Settings | Choice::Quit => {}
+            Choice::Setup(_) | Choice::News | Choice::Open | Choice::Settings | Choice::Quit => {}
         }
     }
 }
@@ -171,6 +188,7 @@ mod tests {
         };
         Now {
             tiles: (0..count).map(tile).collect(),
+            setups: Vec::new(),
             layout: 1,
             snapping: true,
             all: false,
@@ -192,6 +210,22 @@ mod tests {
                 assert_eq!(item_at(&items, x as i32, y as i32), Some(index));
             }
         }
+    }
+
+    #[test]
+    fn setups_go_below_the_layouts() {
+        let mut now = now(7);
+        let height = now.height();
+        now.setups = ["One", "Two", "Three"].map(String::from).into();
+        let items = now.items();
+        assert_eq!(items[9].choice, Choice::Setup(2));
+        assert_eq!(now.height(), height + 2 * (BUTTON + GAP));
+        assert!(items[6].place.bottom < items[7].place.top);
+        assert!(items[8].place.right <= WIDTH - PAD);
+        assert!(items[9].place.bottom < items[10].place.top);
+        assert_eq!(step(&items, Some(6), Direction::Down), 7);
+        assert_eq!(step(&items, Some(7), Direction::Right), 8);
+        assert_eq!(step(&items, Some(7), Direction::Down), 9);
     }
 
     #[test]

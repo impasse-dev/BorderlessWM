@@ -1516,6 +1516,26 @@ impl Window {
         self.activate();
     }
 
+    /// From being minimised, without making it the active window.
+    pub fn show_again(self) {
+        let _ = unsafe { ShowWindow(self.hwnd(), SW_SHOWNOACTIVATE) };
+    }
+
+    /// Right behind that window, in front of what was there. One that stays on top is there already, and
+    /// behind another one that does, this one would stay on top too.
+    pub fn show_behind(self, other: Self) {
+        if self.is_topmost() {
+            return;
+        }
+        let after = if other.is_topmost() {
+            HWND_TOP
+        } else {
+            other.hwnd()
+        };
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        let _ = unsafe { SetWindowPos(self.hwnd(), Some(after), 0, 0, 0, 0, flags) };
+    }
+
     /// In front of all other windows but the active one.
     pub fn show_behind_active(self) {
         let active = Self::active().filter(|active| *active != self);
