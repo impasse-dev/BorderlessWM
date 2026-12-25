@@ -89,6 +89,9 @@ const LATER: Duration = Duration::from_millis(100);
 /// other moving.
 const SIZES: u32 = 6;
 const TOO_OFTEN: Duration = Duration::from_secs(1);
+/// A window that covers a monitor goes back there this often in a row, and then its app has its way. A user who
+/// opens and closes a panel again and again should not get there.
+const HOLD_TRIES: u32 = 30;
 
 struct Zoned {
     monitor: String,
@@ -132,10 +135,18 @@ struct Before {
     size: Option<(i32, i32)>,
     borderless: bool,
     maximized: bool,
-    /// where it ended up, as some apps do not get as large as the monitor
-    reached: Option<Rect>,
     /// it is on its way back
     back: bool,
+}
+
+/// A window that covers a whole monitor, and goes back there when its app changes its size.
+struct Held {
+    /// the name of the monitor
+    screen: String,
+    /// where it stays, as some apps do not get as large as the monitor
+    reached: Option<Rect>,
+    /// how often it went back in a row, and when that was
+    times: Option<(u32, Instant)>,
 }
 
 /// The size that a window really got where it should have been smaller. Only known while it is open.
@@ -269,6 +280,9 @@ pub struct App {
     /// have no round corners while they are in a zone
     squared: HashSet<Window>,
     full: HashMap<Window, Before>,
+    held: HashMap<Window, Held>,
+    /// the monitors are changing, so the places of windows say nothing
+    screens_change: bool,
     /// put their border back themselves: how often in a row, and when that was
     framed: HashMap<Window, (u32, Instant)>,
     /// what is known about the borders of apps
@@ -384,6 +398,8 @@ impl App {
             places: store::places(),
             squared: HashSet::new(),
             full: HashMap::new(),
+            held: HashMap::new(),
+            screens_change: false,
             framed: HashMap::new(),
             frames: store::frames(),
             bare: HashMap::new(),
@@ -588,6 +604,7 @@ impl App {
                 log(&format!("{}: excluded", about(window)));
                 self.waiting.retain(|waiting| waiting.0 != window);
                 self.full.remove(&window);
+                self.held.remove(&window);
                 self.release(window);
                 if window.is_borderless() {
                     self.excluded.insert(window);
@@ -804,8 +821,15 @@ impl App {
         self.timer(SCREEN_TIMER, Some(1000));
     }
 
+    /// The same, for the monitors themselves. Windows can move windows until then.
+    pub fn on_display(&mut self) {
+        self.screens_change = true;
+        self.on_screen();
+    }
+
     pub fn on_screen_end(&mut self) {
         self.timer(SCREEN_TIMER, None);
+        let had_change = std::mem::take(&mut self.screens_change);
         store::look(&mut self.settings);
         // if there is one monitor or more
         self.apply();
@@ -830,6 +854,9 @@ impl App {
                 self.snap(window, &monitor, zones);
             }
         }
+        for window in self.held.keys().copied().collect::<Vec<_>>() {
+            self.hold(window, had_change);
+        }
         self.show_edges();
     }
 
@@ -850,6 +877,7 @@ impl App {
                 zoned.wants = Wants::default();
             }
             self.full.remove(window);
+            self.held.remove(window);
         }
         self.arrange(monitor, &windows);
     }
@@ -1041,6 +1069,10 @@ impl App {
         if !window.is_minimized() {
             self.lower_floor(window, window.place());
         }
+        if self.held.contains_key(&window) {
+            self.hold(window, false);
+            return;
+        }
         let Some(zoned) = self.zoned.get(&window) else {
             return;
         };
@@ -1048,10 +1080,14 @@ impl App {
             self.resized.remove(&window);
             return;
         }
+        self.look_later(window, QUIET);
+    }
+
+    fn look_later(&mut self, window: Window, wait: Duration) {
         if self.resized.is_empty() {
             self.timer(ADAPT_TIMER, Some(15));
         }
-        self.resized.insert(window, Instant::now() + QUIET);
+        self.resized.insert(window, Instant::now() + wait);
     }
 
     pub fn on_adapt(&mut self) {
@@ -1065,7 +1101,9 @@ impl App {
                 continue;
             }
             self.resized.remove(&window);
-            if let Some(later) = self.follow_size(window) {
+            if self.held.contains_key(&window) {
+                self.hold(window, false);
+            } else if let Some(later) = self.follow_size(window) {
                 self.resized.insert(window, now + later);
             }
         }
@@ -1215,9 +1253,10 @@ impl App {
 
     fn show_snapped(&mut self) {
         keys::set_snapped(self.zoned.keys().copied().collect());
-        let watched = self.zoned.keys().copied();
-        let watched = watched.filter(|_| self.settings.dynamic).collect();
-        self.watch.set(watched);
+        self.held.retain(|window, _| window.exists());
+        let watched = self.zoned.keys().filter(|_| self.settings.dynamic);
+        self.watch
+            .set(watched.chain(self.held.keys()).copied().collect());
         self.square();
         self.show_edges();
     }
@@ -1675,6 +1714,8 @@ impl App {
         let settled: Vec<Window> = self.settling.iter().map(|s| s.window).collect();
         let (mut refused, mut stayed) = (Vec::new(), Vec::new());
         let (mut arrived, mut back, mut bare) = (false, Vec::new(), Vec::new());
+        // that did not stay over their monitor, although they were put back more than once
+        let mut insisted = Vec::new();
         self.settling.retain_mut(|settling| {
             let window = settling.window;
             let late = if settling.mover.is_some() {
@@ -1717,6 +1758,10 @@ impl App {
                 return settling.tries > 0;
             }
             let now = window.place();
+            if settling.place == Some(now) {
+                settling.last = None;
+            }
+            let is_held = self.held.contains_key(&window);
             if let Some(place) = settling.place
                 && now != place
             {
@@ -1727,6 +1772,7 @@ impl App {
                     stayed.push((window, place, now));
                 }
                 if too_large
+                    && !is_held
                     && settling.tries == TRIES - 2
                     && let Some(monitor) = window.monitor()
                 {
@@ -1744,6 +1790,9 @@ impl App {
                 }
                 window.move_to(settling.place.unwrap_or(place));
                 settling.tries -= 1;
+                if is_held && is_same && settling.tries == 0 {
+                    insisted.push(window);
+                }
             }
             settling.tries > 0
         });
@@ -1760,11 +1809,16 @@ impl App {
         if arrived {
             ui::tell_window(self.main);
         }
+        for window in insisted {
+            if let Some(held) = self.held.get_mut(&window) {
+                held.reached = Some(window.place());
+            }
+        }
         for window in settled {
-            if !self.settling.iter().any(|s| s.window == window)
-                && let Some(full) = self.full.get_mut(&window)
+            // its app can have changed it at the very end
+            if self.held.contains_key(&window) && !self.settling.iter().any(|s| s.window == window)
             {
-                full.reached.get_or_insert(window.place());
+                self.hold(window, false);
             }
         }
         if self.settling.is_empty() {
@@ -2006,6 +2060,7 @@ impl App {
         };
         self.zoned.insert(window, zoned);
         self.full.remove(&window);
+        self.held.remove(&window);
         self.arrange(monitor, &[window]);
         // it can come from another monitor
         self.adapt();
@@ -2281,10 +2336,11 @@ impl App {
                 to.name
             ));
             if self.is_full(window) {
-                self.put(window, to.full);
+                self.cover(window, to);
             } else if !zones.is_empty() && zones.iter().all(|zone| *zone < has) {
                 self.snap(window, to, zones);
             } else {
+                self.held.remove(&window);
                 self.release(window);
                 window.move_between(from, to, false);
             }
@@ -2401,6 +2457,7 @@ impl App {
         self.settling.retain(|settling| settling.window != window);
         self.by_all.remove(&window);
         self.full.remove(&window);
+        self.held.remove(&window);
         self.framed.remove(&window);
         if window.is_borderless() {
             let outside = window.restore_border(was_maximized);
@@ -2439,11 +2496,93 @@ impl App {
         };
         let goes = self.settling.iter().find(|s| s.window == window);
         let place = goes.and_then(|s| s.place).unwrap_or(window.place());
-        let filled = self.full.get(&window).filter(|before| !before.back);
-        // an app can change its own size a bit, or not get as large as the monitor
-        let is_near = || place.is_near(monitor.full, monitor.full.height() / 20);
-        place == monitor.full
-            || filled.is_some_and(|before| before.reached == Some(place) || is_near())
+        // one that is held can have another size for a moment, or not get as large as the monitor
+        place == monitor.full || self.held.contains_key(&window)
+    }
+
+    /// Puts the window over the whole monitor, and keeps it there.
+    fn cover(&mut self, window: Window, screen: &Monitor) {
+        let held = Held {
+            screen: screen.name.clone(),
+            reached: None,
+            times: None,
+        };
+        self.held.insert(window, held);
+        self.put(window, screen.full);
+        self.show_snapped();
+    }
+
+    fn stop_holding(&mut self, window: Window) {
+        if self.held.remove(&window).is_some() {
+            log(&format!("{}: no longer fullscreen", about(window)));
+            self.show_snapped();
+        }
+    }
+
+    /// Puts a window that covers a monitor back there if its app changed its size, such as RuneLite when its
+    /// panel opens. After a change of the monitors it goes back from anywhere.
+    fn hold(&mut self, window: Window, from_anywhere: bool) {
+        // while it is on its way, or was just put there, on_settle does this
+        let is_settling = self.settling.iter().any(|s| s.window == window);
+        if is_settling || window.is_minimized() || !window.is_here() || self.screens_change {
+            return;
+        }
+        if self.is_busy() {
+            self.look_later(window, LATER);
+            return;
+        }
+        if window.is_maximized() {
+            self.stop_holding(window);
+            return;
+        }
+        let Some(held) = self.held.get_mut(&window) else {
+            return;
+        };
+        let mut screens = window::screens().into_iter();
+        // a monitor that is gone can come back
+        let Some(screen) = screens.find(|screen| screen.name == held.screen) else {
+            return;
+        };
+        let now = window.place();
+        if held.reached != Some(now) {
+            held.reached = None;
+        }
+        if now == screen.full || held.reached.is_some() && !from_anywhere {
+            return;
+        }
+        let (x, y) = now.center();
+        let (x, y) = (x as i32, y as i32);
+        let is_on_it = (screen.full.left..screen.full.right).contains(&x)
+            && (screen.full.top..screen.full.bottom).contains(&y);
+        if !is_on_it && !from_anywhere {
+            // moved away, such as by a shortcut of Windows
+            self.stop_holding(window);
+            return;
+        }
+        let times = held.times.filter(|(_, last)| last.elapsed() < IN_A_ROW);
+        let times = times.map_or(0, |times| times.0);
+        if times >= HOLD_TRIES {
+            held.reached = Some(now);
+            log(&format!("{}: keeps {now:?}", about(window)));
+            return;
+        }
+        held.times = Some((times + 1, Instant::now()));
+        log(&format!("{}: fullscreen, but was {now:?}", about(window)));
+        self.put(window, screen.full);
+    }
+
+    /// The user has moved this window or changed its size, and is done.
+    pub fn on_moved(&mut self, window: Window) {
+        let Some(held) = self.held.get(&window) else {
+            return;
+        };
+        let place = window.place();
+        let mut screens = window::screens().into_iter();
+        let stays = held.reached == Some(place)
+            || screens.any(|screen| screen.name == held.screen && screen.full == place);
+        if !stays {
+            self.stop_holding(window);
+        }
     }
 
     /// Covers the whole monitor, with the taskbar, and without a border. Or goes back.
@@ -2458,7 +2597,6 @@ impl App {
             // it is not there yet, so what it is now says nothing
             Before {
                 back: false,
-                reached: None,
                 ..back.clone()
             }
         } else {
@@ -2476,7 +2614,6 @@ impl App {
                 monitor: on,
                 borderless: window.is_borderless(),
                 maximized: window.is_maximized(),
-                reached: None,
                 back: false,
             }
         };
@@ -2486,7 +2623,7 @@ impl App {
         self.full.retain(|window, _| window.exists());
         if let Some(monitor) = monitor {
             self.release(window);
-            self.put(window, monitor.full);
+            self.cover(window, &monitor);
             window.activate();
         }
         self.show_borderless(window);
@@ -2496,6 +2633,7 @@ impl App {
 
     fn leave_full(&mut self, window: Window, monitor: &Monitor) -> Result<(), String> {
         let before = self.full.remove(&window);
+        self.held.remove(&window);
         // it was opened like this
         let (width, height) = (monitor.area.width(), monitor.area.height());
         let (left, top) = (monitor.area.left + width / 6, monitor.area.top + height / 6);
@@ -2506,7 +2644,6 @@ impl App {
             size: None,
             borderless: true,
             maximized: false,
-            reached: None,
             back: false,
         });
         if before.zones.is_empty() {
@@ -2530,6 +2667,7 @@ impl App {
                 zoned.before = before.size;
             }
         }
+        self.show_snapped();
         let back = true;
         self.full.insert(window, Before { back, ..before });
         Ok(())
@@ -2934,6 +3072,7 @@ impl App {
                     (full.left..full.right).contains(&x) && (full.top..full.bottom).contains(&y)
                 };
                 if window::screens().iter().any(shows) {
+                    self.held.remove(&window);
                     self.release(window);
                     self.put(window, window.in_zone(place));
                 } else {
@@ -2947,7 +3086,7 @@ impl App {
                 } else {
                     window.screen()
                 };
-                self.put(window, screen.map_or(monitor.full, |screen| screen.full));
+                self.cover(window, &screen.unwrap_or(monitor));
             }
         }
     }
@@ -3229,6 +3368,15 @@ impl App {
     }
 
     pub fn on_drop(&mut self) {
+        let sizing = self.sizing.as_ref().map(|sizing| sizing.window);
+        let window = sizing.or(self.drag.as_ref().map(|drag| drag.window));
+        self.drop_window();
+        if let Some(window) = window {
+            self.on_moved(window);
+        }
+    }
+
+    fn drop_window(&mut self) {
         if self.sizing.is_some() {
             self.on_size_move();
             self.timer(SIZE_TIMER, None);

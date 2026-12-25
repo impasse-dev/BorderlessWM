@@ -336,6 +336,7 @@ mod run {
             EVENT_SYSTEM_MOVESIZEEND => with(|app| {
                 app.on_drop();
                 app.set_moving(false);
+                app.on_moved(window);
             }),
             _ => None,
         };
@@ -478,7 +479,7 @@ mod run {
             tray::TRAY if lparam.0 as u32 == WM_LBUTTONUP => open(ui::Page::Windows),
             tray::TRAY if lparam.0 as u32 == WM_RBUTTONUP => ask(),
             WM_DISPLAYCHANGE => {
-                with(|app| app.on_screen());
+                with(|app| app.on_display());
             }
             WM_SETTINGCHANGE if value as u32 == SPI_SETWORKAREA.0 => {
                 with(|app| app.on_screen());

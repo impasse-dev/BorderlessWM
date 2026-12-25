@@ -27,7 +27,7 @@ one that runs.
 | Window shadows | `SystemParametersInfoW` with `SPI_SETDROPSHADOW` |
 | Moving | `SetWindowPos`, from a thread for each window, so that a slow app does not hold up the others. A window that opens loses its border in the same step. If a window did not get as small as its zone, its size is remembered until it closes |
 | Shortcuts and dragging | `SetWindowsHookExW` with the low-level keyboard and mouse hooks. They run on their own thread and only post messages |
-| New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, four times a second, for apps that put their border back. An app that is known to do that is looked at every few milliseconds in its first five seconds. For dynamic zones it hears about changes of place and size, but only from the apps of windows that are in zones |
+| New and moved windows | `SetWinEventHook`. Only borderless windows are looked at with a timer as well, four times a second, for apps that put their border back. An app that is known to do that is looked at every few milliseconds in its first five seconds. For dynamic zones it hears about changes of place and size, but only from the apps of windows that are in zones. The same goes for windows that cover a monitor, which are put back when their app changes their size |
 | Zones on the screen | Direct2D and DirectWrite, or GDI if that fails |
 | Sound of an app | The audio sessions of Windows |
 | Looking for a new version | WinHTTP |

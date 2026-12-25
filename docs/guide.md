@@ -87,7 +87,8 @@ This page lists what is open. Pick a window, then:
 
 - Click a zone to put the window there, or one of the small layouts to change the layout.
 - **Borderless** takes the title bar and the frame off.
-- **Fullscreen** covers the whole monitor. Again to go back to how the window was.
+- **Fullscreen** covers the whole monitor. Again to go back to how the window was. If the app changes the size of its window
+  while it is fullscreen, such as RuneLite when its panel opens, the window goes right back to covering the monitor.
 - **Always on top** keeps it over other windows.
 - **Exclude** leaves the app alone: no border changes, snapping, dragging or profile. A second click
   includes it again.
