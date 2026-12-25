@@ -105,7 +105,8 @@ Settings > Appearance > Black title bars.
 
 Browsers and other apps that draw their own title bar keep the frame of Windows, which cannot be seen, and fill their zone
 to the edges. Windows 11 still draws a thin line around such a window. To make that line black, choose **Black** in
-Settings > Appearance > Outline.
+Settings > Appearance > Outline. Some of these apps ask for the usual colour each time that they get or lose the focus. The
+app makes the line black again right after that, so it can still flash for a moment.
 
 ## Zones and layouts
 
@@ -279,6 +280,8 @@ options**, where it is saved with the profile. Settings > Shortcuts lists all of
 - **Numbers** shows the number of each zone.
 - **Gap between them** is the space between windows in zones, up to 64 pixels.
 - **Square corners in zones**, **Black title bars** and **Outline**, see [Windows](#windows).
+- **Window shadows** is the setting **Show shadows under windows** of Windows itself, for all apps. The switch shows what
+  Windows has now. Changing it here changes it in Windows, so it also stays when you quit or reset the settings.
 - **Automatically hide the taskbar** is the setting of Windows itself. The app only changes it when you use the
   switch, and does not put it back when you quit or reset the settings.
 - **Only show the taskbar with the Start menu** (off at first): press the Windows key to see it. It also shows

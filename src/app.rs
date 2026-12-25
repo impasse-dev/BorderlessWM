@@ -1658,7 +1658,7 @@ impl App {
         }
         for window in self.met.clone() {
             let is_held = self.settling.iter().any(|s| s.window == window);
-            if !is_held && !self.is_busy() && window.check_own_frame() {
+            if !is_held && !self.is_busy() && window.check_own_frame(self.settings.black_outline) {
                 log(&format!("{}: keeps its own title bar", about(window)));
                 self.color(window);
                 // the change of its frame can move it
@@ -2433,7 +2433,7 @@ impl App {
     }
 
     fn remove_border(&mut self, window: Window) -> Option<Rect> {
-        let place = window.remove_border();
+        let place = window.remove_border(self.settings.black_outline);
         if place.is_some() {
             self.refused.remove(&window);
         } else {
@@ -2471,23 +2471,13 @@ impl App {
     fn color(&mut self, window: Window) {
         // both are about the same line around the window, so this goes first when it is turned off
         let outline = self.settings.black_outline && window.keeps_frame();
-        let had_outline = window.has_black_outline();
-        if had_outline && !outline {
+        if !outline && window.has_black_outline() {
             window.set_black_outline(false);
-            log(&format!("{}: normal outline", about(window)));
         }
         self.color_bar(window);
         // again each time, because an app can choose a colour too
         if outline {
-            let done = window.set_black_outline(true);
-            if !had_outline {
-                let how = if done {
-                    "black outline"
-                } else {
-                    "its outline cannot get another colour"
-                };
-                log(&format!("{}: {how}", about(window)));
-            }
+            window.set_black_outline(true);
         }
     }
 

@@ -353,5 +353,8 @@ pub fn rescue() {
     }
     for window in Window::all() {
         window.set_see_through(false);
+        if window.has_black_outline() {
+            window.set_black_outline(false);
+        }
     }
 }

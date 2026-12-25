@@ -30,6 +30,8 @@ mod launch;
 #[cfg(windows)]
 mod mover;
 #[cfg(windows)]
+mod outline;
+#[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
 mod painter;
@@ -78,6 +80,7 @@ mod run {
 
     use crate::app::{self, App};
     use crate::flyout::{self, Choice};
+    use crate::outline;
     use crate::overlay::Overlay;
     use crate::settings::{Action, Colors};
     use crate::theme::{self, Theme};
@@ -605,6 +608,8 @@ mod run {
             // the only thing that an app without the rights of an administrator can ask for
             let _ = ChangeWindowMessageFilterEx(main, OPEN, MSGFLT_ALLOW, None);
             TASKBAR.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
+            // before it, as it can make outlines black already
+            outline::start();
             let app = App::new(main, Overlay::new(instance)?, has(update::KEEP));
             APP.set(Some(app));
             tray::add(main);

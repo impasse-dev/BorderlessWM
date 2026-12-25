@@ -301,6 +301,14 @@ impl View {
             option(ui, name, about, &mut settings.square);
             let about = "Only the ones that cannot be removed";
             option(ui, "Black title bars", about, &mut settings.black_bars);
+            // Windows keeps this one, and it can change there too
+            let was = snapbar::has_shadows();
+            let mut shadows = was;
+            let about = "This is Windows' own setting for all apps, so it also stays when you quit";
+            option(ui, "Window shadows", about, &mut shadows);
+            if shadows != was {
+                snapbar::set_shadows(shadows);
+            }
             let about = "The thin line around browsers and other apps with their own title bar";
             item(ui, "Outline", about, |ui| {
                 let name = |black| if black { "Black" } else { "Native" };
