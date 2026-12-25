@@ -63,6 +63,8 @@ const SETTLE: Duration = Duration::from_millis(1000);
 /// The same for one that has just changed its size by itself, as the user can do that again soon.
 const SETTLE_OWN: Duration = Duration::from_millis(200);
 const TRIES: u32 = 8;
+/// how many of these a window over a monitor gets as soon as it changes, and not at the next look
+const QUICK_TRIES: u32 = 4;
 /// An app that puts its border back this often in a row keeps it.
 const FRAME_TRIES: u32 = 5;
 const IN_A_ROW: Duration = Duration::from_secs(3);
@@ -1070,7 +1072,14 @@ impl App {
             self.lower_floor(window, window.place());
         }
         if self.held.contains_key(&window) {
-            self.hold(window, false);
+            // Java can set its own size once more after it was put back, from before it heard of that. Not all
+            // tries at once, as an app can need a moment.
+            let is_early = |s: &Settling| s.window == window && s.tries > TRIES - QUICK_TRIES;
+            if self.settling.iter().any(is_early) {
+                self.on_settle();
+            } else {
+                self.hold(window, false);
+            }
             return;
         }
         let Some(zoned) = self.zoned.get(&window) else {
@@ -1768,7 +1777,7 @@ impl App {
                 log(&format!("{}: was {now:?}", about(window)));
                 let too_large = now.width() > place.width() || now.height() > place.height();
                 let is_same = settling.last.replace(now) == Some(now);
-                if too_large && is_same && settling.tries == TRIES - 2 {
+                if too_large && is_same && !is_held && settling.tries == TRIES - 2 {
                     stayed.push((window, place, now));
                 }
                 if too_large
